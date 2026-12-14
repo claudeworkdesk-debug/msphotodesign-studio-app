@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Urzadzenia klasy Still Image (PTP) - aparaty Canon w trybie importu zdjec -->
+    <usb-device class="6" subclass="1" protocol="1" />
+</resources>

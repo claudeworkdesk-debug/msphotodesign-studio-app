@@ -1,0 +1,24 @@
+# Gradle / build
+.gradle/
+build/
+!gradle/wrapper/gradle-wrapper.jar
+captures/
+.externalNativeBuild/
+.cxx/
+
+# IDE
+.idea/
+*.iml
+.DS_Store
+
+# Lokalna konfiguracja
+local.properties
+
+# Klucze podpisujace
+*.jks
+*.keystore
+keystore.properties
+
+# Logi / inne
+*.log
+*.hprof

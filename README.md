@@ -1,0 +1,88 @@
+# msphotodesign.pl – Mobilne Studio Eventowe
+
+Natywna aplikacja na Androida (Kotlin + Jetpack Compose + Material 3) dla mobilnego studia
+fotograficznego **msphotodesign.pl** – wesela, eventy i portrety. Cały workflow w jednej aplikacji:
+
+1. **Import z aparatu Canon EOS R6 Mark III** – folder obserwowany, USB-C OTG (PTP) lub Wi-Fi PTP/IP
+   (+ tryb Demo z przykładowymi portretami do testów bez aparatu).
+2. **Edycja „WHITE STUDIO B&W GLOW”** – wysoki kontrast, high-key (niemal białe tło), głębokie czernie,
+   naturalne tony skóry i miękki efekt Glow / Halation. Kadr 10x15 cm (2:3), obrót 90°, podgląd przed/po,
+   biała ramka studyjna z podpisem `msphotodesign.pl`.
+3. **Wydruk na Canon SELPHY CP1500** – 10x15 cm (4x6"), 300 DPI (1200x1800 px) przez systemowy
+   Android Print Framework (Canon Print Service / Mopria, Wi-Fi lub Wi-Fi Direct), kolejka druku,
+   auto-wydruk i zapis przetworzonych JPG do folderu wydarzenia.
+
+Układ responsywny (`WindowSizeClass`): **tablet w poziomie – 3 kolumny**
+(Kolejka z aparatu | Edycja | Eksport i wydruk), **telefon – dolna nawigacja** (Import / Edycja / Wydruk).
+Motyw: ciemne studio (`#121212`, karty `#1E1E1E`, akcenty `#2E7D32` / `#4CAF50`, białe przyciski główne).
+
+## Architektura
+
+| Warstwa | Zawartość |
+|---|---|
+| `vm/StudioViewModel` | MVVM, `StateFlow`, kolejka druku (Channel), render podglądu live (`collectLatest`) |
+| `importer/` | `FolderSource` (SAF, wykrywanie stabilnych plików), `UsbSource` + `WifiPtpSource` (własna implementacja PTP: `Ptp.kt`), `DemoSource` |
+| `imaging/BwGlowEngine` | Szarość → Biele → Kontrast (krzywa S) → Cienie → Glow (highlights → rozmycie → Screen), obróbka pasami (działa też dla zdjęć 30+ Mpx) |
+| `imaging/ImageIO` | Dekodowanie (`ImageDecoder`), kadr 2:3 z przesunięciem, ramka, podpis, eksport 300 DPI, zapis przez MediaStore |
+| `print/PrintController` | `PrintManager` + własny `PrintDocumentAdapter` (4x6", bez marginesów, N kopii) |
+| `ui/` | Compose: `StudioApp`, kolumny, komponenty, motyw |
+
+Silnik filtrów to zoptymalizowana obróbka bitmapy w tle (nie AGSL), dzięki czemu ten sam kod
+generuje podgląd i plik do druku/zapisu.
+
+## Własne logo
+
+Podmień plik:
+
+```
+app/src/main/res/drawable/logo_msphotodesign.png
+```
+
+(najlepiej PNG z przezroczystym tłem, białe/jasne logo, wysokość ok. 200–300 px). Dopóki pliku nie ma,
+aplikacja pokazuje wektorowy fallback: ikona przysłony + napis „MSPHOTODESIGN.PL”.
+Po dodaniu pliku zbuduj aplikację ponownie (lub wypchnij zmianę do `main` i pobierz nowy APK z GitHub Actions).
+
+## Instalacja APK (tablet / telefon)
+
+1. Wejdź w zakładkę **Releases** tego repozytorium i pobierz najnowszy plik `.apk`
+   (lub: **Actions → Build APK → artefakt** `msphotodesign-studio-debug-apk`).
+2. Otwórz pobrany plik na urządzeniu. Gdy Android zapyta, zezwól przeglądarce / menedżerowi plików
+   na **instalowanie nieznanych aplikacji** (Ustawienia → Aplikacje → Specjalny dostęp).
+3. Zainstaluj i uruchom „msphotodesign.pl Studio”. Wymagany Android 10+ (API 29).
+
+Budowanie lokalnie: `./gradlew assembleDebug` (JDK 17 + Android SDK 35) → `app/build/outputs/apk/debug/app-debug.apk`.
+
+## Połączenie z aparatem Canon EOS R6 Mark III
+
+Źródło wybierasz w kolumnie importu (**Źródło → ZMIEŃ**) lub klikając pigułkę `APARAT`.
+
+- **Folder obserwowany (zalecane na evencie):** wskaż folder, do którego trafiają zdjęcia – np. folder
+  synchronizowany przez *Canon Camera Connect* albo `DCIM` karty w czytniku USB-C. Nowe pliki JPG/RAW są
+  pobierane automatycznie, gdy zakończy się ich zapis. Gdy obok RAW leży JPG o tej samej nazwie, importowany jest JPG.
+- **USB-C OTG:** w aparacie ustaw tryb połączenia USB na import zdjęć / PTP (nie „zdalne sterowanie”
+  innego programu), połącz kablem USB-C i zaakceptuj zgodę na dostęp do urządzenia.
+- **Wi-Fi PTP/IP (eksperymentalny):** połącz tablet z siecią Wi-Fi aparatu / routera, w ustawieniach źródła
+  wpisz adres IP aparatu (port 15740). Zgodność zależy od trybu Wi-Fi aparatu – Canon nie zawsze
+  udostępnia standardowy PTP/IP; w razie problemów użyj folderu obserwowanego.
+- **Demo:** symulator generuje przykładowe portrety (i nowe zdjęcie co ok. 15 s) – do testów całego workflow.
+
+**Uwaga o RAW:** system Android zwykle nie dekoduje CR3. Aplikacja używa wtedy osadzonej miniatury EXIF
+(o ile jest dostępna). Na evencie zalecane jest fotografowanie w **RAW+JPEG** albo samego JPEG.
+
+## Połączenie z drukarką Canon SELPHY CP1500
+
+1. Podłącz SELPHY do Wi-Fi (lub użyj Wi-Fi Direct) wg instrukcji drukarki.
+2. Na tablecie włącz usługę druku: **Ustawienia → Drukowanie → Canon Print Service** (lub *Mopria Print Service*)
+   i upewnij się, że drukarka jest widoczna.
+3. W aplikacji kliknij **DRUKUJ TERAZ (10x15 cm)** – otworzy się systemowe okno wydruku z ustawionym
+   formatem 4x6" (10x15 cm), 300 dpi, bez marginesów. Kliknięcie pigułki `DRUKARKA` otwiera ustawienia druku Androida.
+
+Ograniczenia, o których warto wiedzieć: Android nie pozwala zwykłej aplikacji drukować „po cichu” – każde zadanie
+(także z **Auto-wydruku**) przechodzi przez systemowe okno wydruku, a zadania są wysyłane po kolei. Status
+pigułki `DRUKARKA` wynika ze stanu zadań druku (system nie udostępnia poziomu papieru/tuszu).
+Zapis „Drukuj + Zapisz na dysku” trafia do `Pictures/msphotodesign/<nazwa wydarzenia>/` (pełna rozdzielczość, do 6000 px dłuższego boku).
+
+## CI/CD
+
+Workflow `.github/workflows/build-apk.yml` przy każdym `push` do `main` (oraz ręcznie – `workflow_dispatch`)
+buduje `app-debug.apk` (JDK 17), publikuje go jako artefakt i tworzy wydanie w **GitHub Releases**.
