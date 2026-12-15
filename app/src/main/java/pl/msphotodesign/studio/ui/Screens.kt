@@ -318,9 +318,10 @@ private fun StylePanel(s: UiState, vm: StudioViewModel) {
                         "Preset: ${look.name}" + if (look.curve != null) " • krzywa tonalna" else "",
                         color = Studio.TextMid, fontSize = 11.sp, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis
                     )
-                    Text("USUŃ", color = Studio.Red, fontSize = 11.sp, fontWeight = FontWeight.Bold, modifier = Modifier.clickable { vm.deleteLook(look) }.padding(6.dp))
+                    if (look.builtIn) Text("WBUDOWANY", color = Studio.TextLo, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                    else Text("USUŃ", color = Studio.Red, fontSize = 11.sp, fontWeight = FontWeight.Bold, modifier = Modifier.clickable { vm.deleteLook(look) }.padding(6.dp))
                 }
-            } else if (s.looks.isEmpty()) {
+            } else if (s.looks.all { it.builtIn }) {
                 Text(
                     "Wskaż pliki presetów z Lightroom Classic / Camera Raw. Obsługiwane: ekspozycja, kontrast, światła, cienie, biele, czernie, nasycenie, vibrance, balans bieli, krzywa tonalna, B&W.",
                     color = Studio.TextLo, fontSize = 10.sp, lineHeight = 13.sp

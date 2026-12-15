@@ -175,31 +175,14 @@ object BwGlowEngine {
         return (0xFF shl 24) or (ri shl 16) or (gi shl 8) or bi
     }
 
-    // ───────────────────────── Look z Lightroom ─────────────────────────
-
-    private fun lookValue(v0: Float, l: LookParams, curve: FloatArray?): Float {
-        var v = v0
-        if (l.exposure != 0f) {
-            val lin = v.pow(2.2f) * 2f.pow(l.exposure)
-            v = lin.coerceIn(0f, 1f).pow(1f / 2.2f)
-        }
-        if (l.contrast != 0f) v += l.contrast * (curveS(v) - v)
-        v += l.highlights * 0.25f * smooth(0.5f, 1f, v)
-        v += l.shadows * 0.25f * (1f - smooth(0f, 0.5f, v))
-        v += l.whites * 0.18f * smooth(0.7f, 1f, v)
-        v += l.blacks * 0.18f * (1f - smooth(0f, 0.3f, v))
-        v = v.coerceIn(0f, 1f)
-        if (curve != null) v = curve[(v * (LUT_SIZE - 1)).toInt()]
-        return v
-    }
+    // ───────────────────────── Look z Lightroom / wbudowany ─────────────────────────
 
     private fun applyLook(bmp: Bitmap, l: LookParams, strength: Float) {
         if (strength <= 0.001f) return
         val w = bmp.width
         val h = bmp.height
-        val curve = l.curve?.let { LightroomPreset.curveLut(it, LUT_SIZE) }
-        val lut = FloatArray(LUT_SIZE) { lookValue(it / (LUT_SIZE - 1f), l, curve) }
-        val sat = 1f + l.saturation
+        val lut = LookMath.buildLut(l)
+        val o = FloatArray(3)
         val buf = IntArray(w * BAND)
         var y0 = 0
         while (y0 < h) {
@@ -207,37 +190,16 @@ object BwGlowEngine {
             bmp.getPixels(buf, 0, w, 0, y0, w, rows)
             for (i in 0 until w * rows) {
                 val c = buf[i]
-                val r0 = c shr 16 and 255
-                val g0 = c shr 8 and 255
-                val b0 = c and 255
-                var rr: Float
-                var gg: Float
-                var bb: Float
-                if (l.gray) {
-                    val t = lut[(gray(r0, g0, b0) * (LUT_SIZE - 1)).toInt()]
-                    rr = t; gg = t; bb = t
-                } else {
-                    rr = lut[r0 * (LUT_SIZE - 1) / 255]
-                    gg = lut[g0 * (LUT_SIZE - 1) / 255]
-                    bb = lut[b0 * (LUT_SIZE - 1) / 255]
-                    rr *= 1f + 0.15f * l.temperature
-                    bb *= 1f - 0.15f * l.temperature
-                    gg *= 1f - 0.10f * l.tint
-                    val mx = max(rr, max(gg, bb))
-                    val mn = min(rr, min(gg, bb))
-                    val chroma = (mx - mn).coerceIn(0f, 1f)
-                    val s = sat * (1f + l.vibrance * (1f - chroma))
-                    val lum = 0.3f * rr + 0.59f * gg + 0.11f * bb
-                    rr = lum + (rr - lum) * s
-                    gg = lum + (gg - lum) * s
-                    bb = lum + (bb - lum) * s
-                }
+                val r0 = (c shr 16 and 255) / 255f
+                val g0 = (c shr 8 and 255) / 255f
+                val b0 = (c and 255) / 255f
+                LookMath.pixel(l, lut, r0, g0, b0, o)
                 if (strength < 0.999f) {
-                    rr = r0 / 255f + (rr - r0 / 255f) * strength
-                    gg = g0 / 255f + (gg - g0 / 255f) * strength
-                    bb = b0 / 255f + (bb - b0 / 255f) * strength
+                    o[0] = r0 + (o[0] - r0) * strength
+                    o[1] = g0 + (o[1] - g0) * strength
+                    o[2] = b0 + (o[2] - b0) * strength
                 }
-                buf[i] = pack(rr, gg, bb)
+                buf[i] = pack(o[0], o[1], o[2])
             }
             bmp.setPixels(buf, 0, w, 0, y0, w, rows)
             y0 += rows

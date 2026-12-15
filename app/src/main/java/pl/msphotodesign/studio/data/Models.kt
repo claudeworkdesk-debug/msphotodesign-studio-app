@@ -48,8 +48,35 @@ data class LookParams(
     val temperature: Float = 0f,   // -1 (chłodniej) .. 1 (cieplej)
     val tint: Float = 0f,          // -1 (zieleń) .. 1 (magenta)
     val gray: Boolean = false,
-    val curve: List<Float>? = null // x0,y0,x1,y1... w skali 0..255
+    val curve: List<Float>? = null, // x0,y0,x1,y1... w skali 0..255
+    /** Tonowanie stref: przesunięcia RGB dla cieni, półtonów i świateł (9 wartości, ok. -0.1..0.1). */
+    val grade: List<Float>? = null,
+    /** HSL: 8 pasm (czerwony, pomarańcz, żółty, zielony, aqua, niebieski, fiolet, magenta) x [odcień, nasycenie, jasność], po 8 wartości każdego, -1..1. */
+    val hsl: List<Float>? = null,
+    val builtIn: Boolean = false
 )
+
+/** Presety wbudowane w aplikację. */
+object BuiltInLooks {
+    /**
+     * "Nowy Trzcionka" – barwa wzorowana na dostarczonych zdjęciach referencyjnych (reportaż ślubny):
+     * ciemna, filmowa ekspozycja, przycięte światła bez czystej bieli, ciepłe cienie i półtony,
+     * neutralno-ciepłe światła, oliwkowa przyciemniona zieleń, bogate ciepłe czerwienie/pomarańcze.
+     * Parametry dobrane pomiarowo (percentyle luminancji, balans RGB w strefach, odcień zieleni).
+     */
+    val TRZCIONKA = LookParams(
+        id = "builtin_trzcionka", name = "Nowy Trzcionka", builtIn = true,
+        contrast = 0.12f, highlights = -0.10f, saturation = 0.10f, vibrance = 0.10f, temperature = 0.08f,
+        curve = listOf(0f, 0f, 40f, 20f, 90f, 70f, 128f, 107f, 180f, 168f, 220f, 219f, 255f, 250f),
+        grade = listOf(0.010f, 0.003f, -0.006f, 0.038f, 0.010f, -0.046f, 0.026f, 0.004f, -0.026f),
+        hsl = listOf(
+            0f, -0.1f, 0f, -0.05f, 0f, 0f, 0f, 0f,       // odcień
+            0f, 0.05f, -0.10f, 0.05f, -0.1f, 0f, 0f, 0f, // nasycenie
+            0f, 0f, -0.10f, -0.90f, -0.15f, -0.1f, 0f, 0f // jasność
+        )
+    )
+    val all = listOf(TRZCIONKA)
+}
 
 /** Presety stylu. Suwaki: glow 0..1, contrast -0.5..1, whites -0.5..1, shadows -0.5..0.5. */
 enum class BwPreset(

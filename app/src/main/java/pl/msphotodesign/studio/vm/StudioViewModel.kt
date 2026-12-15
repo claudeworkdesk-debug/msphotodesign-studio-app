@@ -21,6 +21,7 @@ import pl.msphotodesign.studio.data.BwPreset
 import pl.msphotodesign.studio.data.EditStyle
 import pl.msphotodesign.studio.data.Geometry
 import pl.msphotodesign.studio.data.ImportSettings
+import pl.msphotodesign.studio.data.BuiltInLooks
 import pl.msphotodesign.studio.data.LookParams
 import pl.msphotodesign.studio.imaging.LightroomPreset
 import pl.msphotodesign.studio.data.PhotoItem
@@ -57,7 +58,7 @@ data class UiState(
     val preview: Bitmap? = null,
     val previewBefore: Bitmap? = null,
     val previewBusy: Boolean = false,
-    val looks: List<LookParams> = emptyList(),
+    val looks: List<LookParams> = BuiltInLooks.all,
     val exporting: Boolean = false,
     val message: String? = null
 ) {
@@ -126,7 +127,7 @@ class StudioViewModel(app: Application) : AndroidViewModel(app) {
             val loaded = presetDir.listFiles()?.sortedBy { it.name }?.mapNotNull { f ->
                 runCatching { LightroomPreset.parse(f.readText(), f.name, f.nameWithoutExtension) }.getOrNull()
             } ?: emptyList()
-            _state.update { it.copy(looks = loaded) }
+            _state.update { it.copy(looks = BuiltInLooks.all + loaded) }
         }
         _state.value.let { manager.apply(it.settings, it.autoImport) }
     }
@@ -221,6 +222,7 @@ class StudioViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun deleteLook(l: LookParams) {
+        if (l.builtIn) return
         File(presetDir, l.id).delete()
         _state.update { s ->
             s.copy(looks = s.looks.filter { it.id != l.id }, style = if (s.style.look?.id == l.id) EditStyle() else s.style)

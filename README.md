@@ -24,9 +24,13 @@ Motyw: ciemne studio (`#121212`, karty `#1E1E1E`, akcenty `#2E7D32` / `#4CAF50`,
   (np. wyeksportowanych z Lightroom Classic). Presety są zapamiętywane w aplikacji; suwak `Siła presetu` miesza efekt z oryginałem.
   Obsługiwane ustawienia: Ekspozycja, Kontrast, Światła, Cienie, Biele, Czernie, Nasycenie, Vibrance,
   Temperatura/Odcień (względne), konwersja do B&W i **krzywa tonalna** (ToneCurvePV2012).
-  Pomijane: Clarity/Texture/Dehaze, HSL, Color Grading, winieta, ziarno, maski i profile aparatu.
+  Dodatkowo HSL (8 pasm) i Split Toning. Pomijane: Clarity/Texture/Dehaze, Color Grading 3-way, winieta, ziarno, maski i profile aparatu.
   Presety z Lightroom Mobile (`.dng`) nie są obsługiwane – wyeksportuj preset jako `.xmp`.
   To przybliżenie wyglądu, nie wierna kopia silnika Adobe – kolory mogą się nieco różnić.
+- **Wbudowany preset „Nowy Trzcionka”:** barwa wzorowana na dostarczonych zdjęciach referencyjnych (reportaż ślubny):
+  ciemna, filmowa ekspozycja, przycięte światła bez czystej bieli, ciepłe cienie i półtony, oliwkowa przyciemniona zieleń,
+  bogate ciepłe czerwienie. Parametry dobrano pomiarowo (percentyle luminancji, balans RGB w strefach, odcień zieleni).
+  To przybliżenie wyglądu, a nie oficjalny preset autora. Dostępny w sekcji „Presety Lightroom”, z suwakiem siły.
 - **Wydruk i eksport:** `DRUKUJ TERAZ` (10x15 cm), `Drukuj + Zapisz na dysku` oraz `Eksportuj do JPG (bez druku)`.
   Eksport zapisuje przetworzony JPG (do 6000 px dłuższego boku, z ramką i podpisem, jeśli włączone)
   w `Pictures/msphotodesign/<nazwa wydarzenia>/`.

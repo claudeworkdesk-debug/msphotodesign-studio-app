@@ -7,7 +7,8 @@ import pl.msphotodesign.studio.data.LookParams
  *
  * Obsługiwane: Ekspozycja, Kontrast, Światła, Cienie, Biele, Czernie, Nasycenie, Vibrance,
  * Temperatura / Odcień (względne), konwersja do czerni i bieli oraz krzywa tonalna (ToneCurvePV2012).
- * Nieobsługiwane (pomijane): Clarity/Texture/Dehaze, HSL, Color Grading, winieta, ziarno, maski i profile.
+ * Dodatkowo: HSL (8 pasm) oraz Split Toning (cienie / światła).
+ * Nieobsługiwane (pomijane): Clarity/Texture/Dehaze, Color Grading 3-way, winieta, ziarno, maski i profile.
  */
 object LightroomPreset {
 
@@ -38,9 +39,24 @@ object LightroomPreset {
         }
         val gray = v["ConvertToGrayscale"]?.equals("true", true) == true
         val curve = parseCurve(text)
+        val bands = listOf("Red", "Orange", "Yellow", "Green", "Aqua", "Blue", "Purple", "Magenta")
+        val hslVals = listOf("HueAdjustment", "SaturationAdjustment", "LuminanceAdjustment").flatMap { k ->
+            bands.map { b -> ((f(k + b) ?: 0f) / 100f).coerceIn(-1f, 1f) }
+        }
+        val hsl = if (hslVals.any { it != 0f }) hslVals else null
+        fun tintRgb(hue: Float?, sat: Float?): List<Float> {
+            if (hue == null || sat == null || sat <= 0f) return listOf(0f, 0f, 0f)
+            val c = android_hsv(hue)
+            val k = 0.12f * (sat / 100f)
+            return c.map { (it - 0.5f) * k }
+        }
+        val sh = tintRgb(f("SplitToningShadowHue"), f("SplitToningShadowSaturation"))
+        val hi = tintRgb(f("SplitToningHighlightHue"), f("SplitToningHighlightSaturation"))
+        val grade = if ((sh + hi).any { it != 0f }) sh + listOf(0f, 0f, 0f) + hi else null
 
         val recognized = listOf(exposure, contrast, highlights, shadows, whites, blacks, saturation, vibrance, tint, temp)
-            .count { it != null } + (if (gray) 1 else 0) + (if (curve != null) 1 else 0)
+            .count { it != null } + (if (gray) 1 else 0) + (if (curve != null) 1 else 0) +
+            (if (hsl != null) 1 else 0) + (if (grade != null) 1 else 0)
         if (recognized == 0) return null
 
         val name = Regex("""<crs:Name>.*?<rdf:li[^>]*>([^<]+)</rdf:li>""", RegexOption.DOT_MATCHES_ALL).find(text)?.groupValues?.get(1)
@@ -58,8 +74,20 @@ object LightroomPreset {
             vibrance = ((vibrance ?: 0f) / 100f).coerceIn(-1f, 1f),
             temperature = ((temp ?: 0f) / 100f).coerceIn(-1f, 1f),
             tint = ((tint ?: 0f) / 100f).coerceIn(-1f, 1f),
-            gray = gray, curve = curve
+            gray = gray, curve = curve, grade = grade, hsl = hsl
         )
+    }
+
+    /** RGB (0..1) dla odcienia 0..360 przy pełnym nasyceniu i jasności. */
+    private fun android_hsv(h: Float): List<Float> {
+        val hh = ((h % 360f) + 360f) % 360f / 60f
+        val i = hh.toInt() % 6
+        val f = hh - hh.toInt()
+        val q = 1f - f
+        return when (i) {
+            0 -> listOf(1f, f, 0f); 1 -> listOf(q, 1f, 0f); 2 -> listOf(0f, 1f, f)
+            3 -> listOf(0f, q, 1f); 4 -> listOf(f, 0f, 1f); else -> listOf(1f, 0f, q)
+        }
     }
 
     private fun parseCurve(text: String): List<Float>? {
