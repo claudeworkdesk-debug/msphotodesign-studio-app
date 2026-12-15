@@ -21,6 +21,8 @@ import pl.msphotodesign.studio.data.BwPreset
 import pl.msphotodesign.studio.data.EditStyle
 import pl.msphotodesign.studio.data.Geometry
 import pl.msphotodesign.studio.data.ImportSettings
+import pl.msphotodesign.studio.data.LookParams
+import pl.msphotodesign.studio.imaging.LightroomPreset
 import pl.msphotodesign.studio.data.PhotoItem
 import pl.msphotodesign.studio.data.PhotoStatus
 import pl.msphotodesign.studio.data.PrintJobItem
@@ -55,6 +57,8 @@ data class UiState(
     val preview: Bitmap? = null,
     val previewBefore: Bitmap? = null,
     val previewBusy: Boolean = false,
+    val looks: List<LookParams> = emptyList(),
+    val exporting: Boolean = false,
     val message: String? = null
 ) {
     val selected: PhotoItem? get() = photos.firstOrNull { it.id == selectedId }
@@ -70,6 +74,7 @@ class StudioViewModel(app: Application) : AndroidViewModel(app) {
     private val prefs = app.getSharedPreferences("studio", 0)
     private val importDir = File(app.filesDir, "queue").apply { mkdirs() }
     private val printDir = File(app.cacheDir, "prints").apply { mkdirs() }
+    private val presetDir = File(app.filesDir, "presets").apply { mkdirs() }
     private val dayFmt = SimpleDateFormat("yyyy-MM-dd", Locale.US)
 
     private val _state = MutableStateFlow(loadInitial())
@@ -117,6 +122,12 @@ class StudioViewModel(app: Application) : AndroidViewModel(app) {
                 .collectLatest { renderPreview(it) }
         }
         viewModelScope.launch { printWorker() }
+        viewModelScope.launch(Dispatchers.IO) {
+            val loaded = presetDir.listFiles()?.sortedBy { it.name }?.mapNotNull { f ->
+                runCatching { LightroomPreset.parse(f.readText(), f.name, f.nameWithoutExtension) }.getOrNull()
+            } ?: emptyList()
+            _state.update { it.copy(looks = loaded) }
+        }
         _state.value.let { manager.apply(it.settings, it.autoImport) }
     }
 
@@ -175,6 +186,46 @@ class StudioViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun setPreset(p: BwPreset) { _state.update { it.copy(style = EditStyle.of(p), step = 1) }; touchSelected() }
+
+    fun setSaturation(v: Float) = style { copy(saturation = v) }
+    fun setTemperature(v: Float) = style { copy(temperature = v) }
+    fun setStrength(v: Float) = style { copy(strength = v) }
+
+    fun selectLook(l: LookParams) { _state.update { it.copy(style = EditStyle.of(l), step = 1) }; touchSelected() }
+
+    /** Import presetów Lightroom (.xmp / .lrtemplate) wskazanych przez użytkownika. */
+    fun importLooks(uris: List<Uri>) {
+        viewModelScope.launch {
+            val ctx = getApplication<Application>()
+            val added = withContext(Dispatchers.IO) {
+                uris.mapNotNull { u ->
+                    runCatching {
+                        val text = ctx.contentResolver.openInputStream(u)!!.use { it.readBytes().take(2_000_000).toByteArray().toString(Charsets.UTF_8) }
+                        val label = (u.lastPathSegment ?: "preset").substringAfterLast('/').substringBeforeLast('.')
+                        val id = "lr_" + System.currentTimeMillis() + "_" + label.replace(Regex("[^A-Za-z0-9_-]"), "_") + ".preset"
+                        LightroomPreset.parse(text, id, label)?.also { File(presetDir, id).writeText(text) }
+                    }.getOrNull()
+                }
+            }
+            _state.update { s ->
+                s.copy(
+                    looks = s.looks + added,
+                    message = when {
+                        added.isEmpty() -> "Nie rozpoznano presetu. Obsługiwane: Lightroom .xmp i .lrtemplate (nie .dng / .lrcat)"
+                        else -> "Zaimportowano presetów: ${added.size}"
+                    }
+                )
+            }
+            added.firstOrNull()?.let { selectLook(it) }
+        }
+    }
+
+    fun deleteLook(l: LookParams) {
+        File(presetDir, l.id).delete()
+        _state.update { s ->
+            s.copy(looks = s.looks.filter { it.id != l.id }, style = if (s.style.look?.id == l.id) EditStyle() else s.style)
+        }
+    }
 
     fun setGlow(v: Float) = style { copy(glow = v) }
     fun setContrast(v: Float) = style { copy(contrast = v) }
@@ -235,6 +286,24 @@ class StudioViewModel(app: Application) : AndroidViewModel(app) {
     fun printSelected(save: Boolean) {
         val id = _state.value.selectedId ?: run { _state.update { it.copy(message = "Najpierw wybierz zdjęcie") }; return }
         enqueuePrint(id, save)
+    }
+
+    /** Eksport do JPG (pełna rozdzielczość, z aktualnym stylem/ramką/podpisem) bez druku. */
+    fun exportSelected() {
+        val s = _state.value
+        val photo = s.selected ?: run { _state.update { it.copy(message = "Najpierw wybierz zdjęcie") }; return }
+        if (s.exporting) return
+        _state.update { it.copy(exporting = true) }
+        viewModelScope.launch {
+            val geo = s.geometries[photo.id] ?: Geometry()
+            val msg = try {
+                withContext(Dispatchers.Default) { saveFullRes(photo, geo, s) }
+            } catch (t: Throwable) {
+                "Eksport nie powiódł się: ${t.message}"
+            }
+            setStatus(photo.id) { if (it == PhotoStatus.WYDRUKOWANO) it else PhotoStatus.GOTOWE }
+            _state.update { it.copy(exporting = false, message = msg) }
+        }
     }
 
     private fun enqueuePrint(photoId: String, save: Boolean) {
@@ -327,7 +396,7 @@ class StudioViewModel(app: Application) : AndroidViewModel(app) {
                 val target = minOf(long, maxOf(src.width, src.height).coerceAtLeast(ImageIO.PRINT_LONG))
                 val out = ImageIO.render(src, geo, st.style, st.frame, st.signature, target)
                 src.recycle()
-                val name = photo.name.substringBeforeLast('.') + "_BW_" + System.currentTimeMillis() % 100000 + ".jpg"
+                val name = photo.name.substringBeforeLast('.') + (if (st.style.preset.mono) "_BW_" else "_EDIT_") + System.currentTimeMillis() % 100000 + ".jpg"
                 val where = ImageIO.saveToGallery(getApplication(), out, name, event, 95)
                 out.recycle()
                 return "Zapisano: $where"

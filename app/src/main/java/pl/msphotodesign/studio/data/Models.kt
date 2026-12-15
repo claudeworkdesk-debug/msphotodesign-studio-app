@@ -33,6 +33,24 @@ data class PhotoItem(
     val isRaw: Boolean = false
 )
 
+/** Look zaimportowany z presetu Lightroom (.xmp / .lrtemplate). Wartości znormalizowane. */
+data class LookParams(
+    val id: String,
+    val name: String,
+    val exposure: Float = 0f,      // EV
+    val contrast: Float = 0f,      // -1..1
+    val highlights: Float = 0f,
+    val shadows: Float = 0f,
+    val whites: Float = 0f,
+    val blacks: Float = 0f,
+    val saturation: Float = 0f,
+    val vibrance: Float = 0f,
+    val temperature: Float = 0f,   // -1 (chłodniej) .. 1 (cieplej)
+    val tint: Float = 0f,          // -1 (zieleń) .. 1 (magenta)
+    val gray: Boolean = false,
+    val curve: List<Float>? = null // x0,y0,x1,y1... w skali 0..255
+)
+
 /** Presety stylu. Suwaki: glow 0..1, contrast -0.5..1, whites -0.5..1, shadows -0.5..0.5. */
 enum class BwPreset(
     val label: String,
@@ -42,13 +60,20 @@ enum class BwPreset(
     val shadows: Float,
     val blackLift: Float = 0f,
     val warmTint: Boolean = false,
-    val mono: Boolean = true
+    val mono: Boolean = true,
+    val color: Boolean = false,
+    val saturation: Float = 0f,
+    val temperature: Float = 0f
 ) {
     WHITE_STUDIO("★ B&W WHITE STUDIO (GLOW)", 0.85f, 0.45f, 0.20f, -0.15f),
     HIGH_CONTRAST("B&W WYSOKI KONTRAST", 0.15f, 0.85f, 0.10f, -0.30f),
     SOFT_GLOW("B&W MIĘKKI GLOW", 1.00f, 0.10f, 0.25f, 0.00f),
     RETRO("B&W RETRO", 0.30f, 0.20f, -0.10f, 0.10f, blackLift = 0.07f, warmTint = true),
-    ORIGINAL("ORYGINAŁ", 0f, 0f, 0f, 0f, mono = false)
+    ORIGINAL("ORYGINAŁ", 0f, 0f, 0f, 0f, mono = false),
+    COLOR_NATURAL("KOLOR NATURALNY", 0.15f, 0.20f, 0.10f, -0.05f, mono = false, color = true, saturation = 0.05f),
+    COLOR_WEDDING("KOLOR WEDDING (JASNY)", 0.40f, 0.15f, 0.30f, 0.05f, blackLift = 0.03f, mono = false, color = true, saturation = -0.05f, temperature = 0.10f),
+    COLOR_CONTRAST("KOLOR KONTRAST", 0.00f, 0.60f, 0.10f, -0.20f, mono = false, color = true, saturation = 0.20f),
+    LIGHTROOM("PRESET LIGHTROOM", 0f, 0f, 0f, 0f, mono = false)
 }
 
 data class EditStyle(
@@ -56,10 +81,15 @@ data class EditStyle(
     val glow: Float = BwPreset.WHITE_STUDIO.glow,
     val contrast: Float = BwPreset.WHITE_STUDIO.contrast,
     val whites: Float = BwPreset.WHITE_STUDIO.whites,
-    val shadows: Float = BwPreset.WHITE_STUDIO.shadows
+    val shadows: Float = BwPreset.WHITE_STUDIO.shadows,
+    val saturation: Float = 0f,
+    val temperature: Float = 0f,
+    val look: LookParams? = null,
+    val strength: Float = 1f
 ) {
     companion object {
-        fun of(p: BwPreset) = EditStyle(p, p.glow, p.contrast, p.whites, p.shadows)
+        fun of(p: BwPreset) = EditStyle(p, p.glow, p.contrast, p.whites, p.shadows, p.saturation, p.temperature)
+        fun of(look: LookParams) = EditStyle(preset = BwPreset.LIGHTROOM, look = look)
     }
 }
 

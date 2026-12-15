@@ -267,36 +267,92 @@ private fun PreviewArea(s: UiState, vm: StudioViewModel, compare: Boolean, modif
 }
 
 @Composable
+private fun PresetChip(label: String, selected: Boolean, onClick: () -> Unit) {
+    FilterChip(
+        selected, onClick,
+        label = { Text(label, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+        colors = FilterChipDefaults.filterChipColors(
+            selectedContainerColor = Studio.GreenDark, selectedLabelColor = Color.White,
+            containerColor = Studio.Bg, labelColor = Studio.TextMid
+        ),
+        border = FilterChipDefaults.filterChipBorder(true, selected, borderColor = Studio.Border, selectedBorderColor = Studio.Green)
+    )
+}
+
+@Composable
 private fun StylePanel(s: UiState, vm: StudioViewModel) {
+    val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
+        if (uris.isNotEmpty()) vm.importLooks(uris)
+    }
     StudioCard {
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             SectionTitle("STYLE B&W")
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                BwPreset.values().forEach { p ->
-                    FilterChip(
-                        s.style.preset == p, { vm.setPreset(p) },
-                        label = { Text(p.label, fontSize = 11.sp, fontWeight = FontWeight.SemiBold) },
-                        colors = FilterChipDefaults.filterChipColors(
-                            selectedContainerColor = Studio.GreenDark, selectedLabelColor = Color.White,
-                            containerColor = Studio.Bg, labelColor = Studio.TextMid
-                        ),
-                        border = FilterChipDefaults.filterChipBorder(true, s.style.preset == p, borderColor = Studio.Border, selectedBorderColor = Studio.Green)
-                    )
+                BwPreset.values().filter { it.mono || it == BwPreset.ORIGINAL }.forEach { p ->
+                    PresetChip(p.label, s.style.preset == p) { vm.setPreset(p) }
                 }
             }
-            val enabled = s.style.preset.mono
+            SectionTitle("STYLE KOLOROWE")
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                BwPreset.values().filter { it.color }.forEach { p ->
+                    PresetChip(p.label, s.style.preset == p) { vm.setPreset(p) }
+                }
+            }
+            SectionTitle("PRESETY LIGHTROOM")
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                s.looks.forEach { l -> PresetChip(l.name, s.style.look?.id == l.id) { vm.selectLook(l) } }
+                OutlinedButton(
+                    { picker.launch(arrayOf("*/*")) }, shape = RoundedCornerShape(10.dp),
+                    border = BorderStroke(1.dp, Studio.TextMid), colors = ButtonDefaults.outlinedButtonColors(contentColor = Color.White),
+                    contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 12.dp, vertical = 0.dp),
+                    modifier = Modifier.height(32.dp)
+                ) {
+                    Icon(Icons.Filled.Add, null, Modifier.size(16.dp)); Spacer(Modifier.width(6.dp))
+                    Text("Importuj preset (.xmp / .lrtemplate)", fontSize = 11.sp)
+                }
+            }
+            val look = s.style.look
+            if (look != null) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        "Preset: ${look.name}" + if (look.curve != null) " • krzywa tonalna" else "",
+                        color = Studio.TextMid, fontSize = 11.sp, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis
+                    )
+                    Text("USUŃ", color = Studio.Red, fontSize = 11.sp, fontWeight = FontWeight.Bold, modifier = Modifier.clickable { vm.deleteLook(look) }.padding(6.dp))
+                }
+            } else if (s.looks.isEmpty()) {
+                Text(
+                    "Wskaż pliki presetów z Lightroom Classic / Camera Raw. Obsługiwane: ekspozycja, kontrast, światła, cienie, biele, czernie, nasycenie, vibrance, balans bieli, krzywa tonalna, B&W.",
+                    color = Studio.TextLo, fontSize = 10.sp, lineHeight = 13.sp
+                )
+            }
             BoxWithConstraints {
                 val two = maxWidth > 520.dp
-                val sliders: List<@Composable (Modifier) -> Unit> = listOf(
-                    { m -> SliderRow("Efekt GLOW", s.style.glow, 0f..1f, enabled, m) { vm.setGlow(it) } },
-                    { m -> SliderRow("Kontrast", s.style.contrast, -0.5f..1f, enabled, m) { vm.setContrast(it) } },
-                    { m -> SliderRow("Biele / Rozświetlenie", s.style.whites, -0.5f..1f, enabled, m) { vm.setWhites(it) } },
-                    { m -> SliderRow("Cienie (Czerń)", s.style.shadows, -0.5f..0.5f, enabled, m) { vm.setShadows(it) } }
-                )
+                val p = s.style.preset
+                val sliders: List<@Composable (Modifier) -> Unit> = when {
+                    look != null -> listOf(
+                        { m -> SliderRow("Siła presetu", s.style.strength, 0f..1f, true, m) { vm.setStrength(it) } }
+                    )
+                    p == BwPreset.LIGHTROOM || p == BwPreset.ORIGINAL -> emptyList()
+                    else -> buildList {
+                        add { m -> SliderRow("Efekt GLOW", s.style.glow, 0f..1f, true, m) { vm.setGlow(it) } }
+                        add { m -> SliderRow("Kontrast", s.style.contrast, -0.5f..1f, true, m) { vm.setContrast(it) } }
+                        add { m -> SliderRow("Biele / Rozświetlenie", s.style.whites, -0.5f..1f, true, m) { vm.setWhites(it) } }
+                        add { m -> SliderRow("Cienie (Czerń)", s.style.shadows, -0.5f..0.5f, true, m) { vm.setShadows(it) } }
+                        if (p.color) {
+                            add { m -> SliderRow("Nasycenie", s.style.saturation, -1f..1f, true, m) { vm.setSaturation(it) } }
+                            add { m -> SliderRow("Temperatura (chłodno ↔ ciepło)", s.style.temperature, -1f..1f, true, m) { vm.setTemperature(it) } }
+                        }
+                    }
+                }
                 if (two) {
                     Column {
-                        Row(horizontalArrangement = Arrangement.spacedBy(20.dp)) { sliders[0](Modifier.weight(1f)); sliders[1](Modifier.weight(1f)) }
-                        Row(horizontalArrangement = Arrangement.spacedBy(20.dp)) { sliders[2](Modifier.weight(1f)); sliders[3](Modifier.weight(1f)) }
+                        sliders.chunked(2).forEach { pair ->
+                            Row(horizontalArrangement = Arrangement.spacedBy(20.dp)) {
+                                pair.forEach { it(Modifier.weight(1f)) }
+                                if (pair.size == 1) Spacer(Modifier.weight(1f))
+                            }
+                        }
                     }
                 } else Column { sliders.forEach { it(Modifier.fillMaxWidth()) } }
             }
@@ -382,6 +438,14 @@ fun PrintColumn(s: UiState, vm: StudioViewModel, modifier: Modifier = Modifier, 
                 ) {
                     Icon(Icons.Filled.Save, null, Modifier.size(18.dp)); Spacer(Modifier.width(8.dp))
                     Text("Drukuj + Zapisz na dysku", fontWeight = FontWeight.SemiBold)
+                }
+                OutlinedButton(
+                    { vm.exportSelected() }, Modifier.fillMaxWidth().height(46.dp), enabled = s.selected != null && !s.exporting,
+                    shape = RoundedCornerShape(12.dp), border = BorderStroke(1.dp, Studio.Border),
+                    colors = ButtonDefaults.outlinedButtonColors(contentColor = Color.White)
+                ) {
+                    Icon(Icons.Filled.Save, null, Modifier.size(18.dp)); Spacer(Modifier.width(8.dp))
+                    Text(if (s.exporting) "Eksportowanie…" else "Eksportuj do JPG (bez druku)", fontWeight = FontWeight.SemiBold)
                 }
             }
         }
