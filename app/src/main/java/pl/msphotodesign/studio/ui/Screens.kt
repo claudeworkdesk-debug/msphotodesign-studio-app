@@ -157,7 +157,7 @@ fun ImportColumn(s: UiState, vm: StudioViewModel, onPhotoOpened: () -> Unit, mod
                             checked = if (s.selecting) p.id in s.checked else null,
                             onLongClick = { if (s.advanced) vm.startSelecting(p.id) }
                         )
-                        if (s.advanced) ThumbMetaOverlay(p, vm, Modifier.matchParentSize())
+                        if (s.advanced && !s.selecting) ThumbMetaOverlay(p, vm, Modifier.matchParentSize())
                     }
                 }
             }
@@ -217,7 +217,7 @@ fun EditorColumn(s: UiState, vm: StudioViewModel, modifier: Modifier = Modifier,
                 )
             }
             if (s.advanced) PhotoMetaBar(s, vm)
-            PreviewArea(s, vm, compare, Modifier.then(if (scrollable) Modifier.fillMaxWidth().height(430.dp) else Modifier.weight(1f).fillMaxWidth()))
+            PreviewArea(s, vm, compare, Modifier.then(if (scrollable) Modifier.fillMaxWidth().height(430.dp) else Modifier.weight(1.4f).fillMaxWidth()))
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                 OutlinedButton({ vm.rotate90() }, border = BorderStroke(1.dp, Studio.Border), shape = RoundedCornerShape(10.dp),
                     colors = ButtonDefaults.outlinedButtonColors(contentColor = Color.White), contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 12.dp)) {
@@ -243,7 +243,7 @@ fun EditorColumn(s: UiState, vm: StudioViewModel, modifier: Modifier = Modifier,
             }
             // na tablecie panele stylów i retuszu przewijają się w ograniczonej wysokości, by nie zjadać podglądu
             Column(
-                if (scrollable) Modifier else Modifier.heightIn(max = 360.dp).verticalScroll(rememberScrollState()),
+                if (scrollable) Modifier else Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 if (s.advanced) {
@@ -281,7 +281,7 @@ private fun PreviewArea(s: UiState, vm: StudioViewModel, compare: Boolean, modif
                     },
                     contentScale = ContentScale.Fit
                 )
-                if (s.showGrid) ThirdsOverlay(bmp.width, bmp.height, Modifier.fillMaxSize())
+                if (s.showGrid && s.advanced) ThirdsOverlay(bmp.width, bmp.height, Modifier.fillMaxSize())
             }
         }
         if (s.previewBusy) LinearProgressIndicator(Modifier.align(Alignment.TopCenter).fillMaxWidth(), color = Studio.Green, trackColor = Color.Transparent)

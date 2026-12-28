@@ -374,7 +374,7 @@ class StudioViewModel(app: Application) : AndroidViewModel(app) {
         val c = if (id in it.checked) it.checked - id else it.checked + id
         it.copy(checked = c)
     }
-    fun checkAll() = _state.update { s -> s.copy(checked = s.photos.map { it.id }.toSet()) }
+    fun checkAll() = _state.update { s -> s.copy(checked = s.visiblePhotos.map { it.id }.toSet()) } // tylko widoczne (po filtrach)
     /** Przełącza tryb Prosta / Zaawansowana (zapamiętywany). Ukrywa, ale niczego nie kasuje. */
     fun setAdvanced(on: Boolean) {
         prefs.edit().putBoolean("advancedMode", on).apply()
@@ -440,7 +440,13 @@ class StudioViewModel(app: Application) : AndroidViewModel(app) {
             val added = withContext(Dispatchers.IO) {
                 uris.mapNotNull { u ->
                     runCatching {
-                        val text = ctx.contentResolver.openInputStream(u)!!.use { it.readBytes().take(2_000_000).toByteArray().toString(Charsets.UTF_8) }
+                        val text = ctx.contentResolver.openInputStream(u)!!.use { ins ->
+                            val out = java.io.ByteArrayOutputStream()
+                            val buf = ByteArray(8192)
+                            var left = 2_000_000 // limit rozmiaru: nie wczytujemy dowolnie dużych plików
+                            while (left > 0) { val n = ins.read(buf, 0, minOf(buf.size, left)); if (n < 0) break; out.write(buf, 0, n); left -= n }
+                            out.toString("UTF-8")
+                        }
                         val label = (u.lastPathSegment ?: "preset").substringAfterLast('/').substringBeforeLast('.')
                         val id = "lr_" + System.currentTimeMillis() + "_" + label.replace(Regex("[^A-Za-z0-9_-]"), "_") + ".preset"
                         LightroomPreset.parse(text, id, label)?.also { File(presetDir, id).writeText(text) }
@@ -564,7 +570,8 @@ class StudioViewModel(app: Application) : AndroidViewModel(app) {
             id = UUID.randomUUID().toString(), photoId = photoId, photoName = photo.name,
             copies = s.copies, state = PrintState.QUEUED, progress = 0f, saveToDisk = save
         )
-        _state.update { it.copy(queue = listOf(job) + it.queue, step = 2) }
+        // styl zdjęcia zamrażamy w chwili dodania do kolejki – późniejsza edycja innego zdjęcia (styl domyślny) nie zmieni wydruku
+        _state.update { it.copy(queue = listOf(job) + it.queue, step = 2, styles = if (photoId in it.styles) it.styles else it.styles + (photoId to it.defaultStyle)) }
         printChannel.trySend(PrintRequest(job.id, photoId))
     }
 
@@ -600,6 +607,10 @@ class StudioViewModel(app: Application) : AndroidViewModel(app) {
             val photo = _state.value.photos.firstOrNull { it.id == req.photoId }
             if (photo == null) {
                 updateJob(job.id) { it.copy(state = PrintState.FAILED, note = "Brak zdjęcia") }
+                continue
+            }
+            if (_state.value.paper.level == PaperLevel.EMPTY) { // kaseta skończyła się, gdy zadanie czekało w kolejce
+                updateJob(job.id) { it.copy(state = PrintState.INTERRUPTED, note = "Kaseta pusta – wymień kasetę i ponów") }
                 continue
             }
             val file = File(printDir, "print_${job.id}.jpg")
@@ -734,7 +745,7 @@ class StudioViewModel(app: Application) : AndroidViewModel(app) {
 
     // ───────────── ustawienia, kiosk, ekran ─────────────
 
-    fun showSettings(show: Boolean) = _state.update { it.copy(showSettings = show) }
+    fun showSettings(show: Boolean) = _state.update { it.copy(showSettings = show && !it.ops.kiosk) }
 
     private fun updateOps(f: OpsSettings.() -> OpsSettings) {
         val n = _state.value.ops.f()
