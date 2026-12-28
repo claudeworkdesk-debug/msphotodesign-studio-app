@@ -18,7 +18,11 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import pl.msphotodesign.studio.data.BwPreset
+import pl.msphotodesign.studio.data.EditClip
 import pl.msphotodesign.studio.data.EditStyle
+import pl.msphotodesign.studio.data.UserPreset
+import pl.msphotodesign.studio.data.UserPresetCodec
+import pl.msphotodesign.studio.imaging.XmpExport
 import pl.msphotodesign.studio.data.Geometry
 import pl.msphotodesign.studio.data.ImportSettings
 import pl.msphotodesign.studio.data.BuiltInLooks
@@ -62,6 +66,15 @@ data class UiState(
     val previewBefore: Bitmap? = null,
     val previewBusy: Boolean = false,
     val looks: List<LookParams> = BuiltInLooks.all,
+    val userPresets: List<UserPreset> = emptyList(),
+    /** Miniatury kolejki z naniesionym efektywnym stylem każdego zdjęcia. */
+    val thumbStyled: Boolean = false,
+    /** Siatka "trzecich" w podglądzie (tylko nakładka UI). */
+    val showGrid: Boolean = false,
+    val clipboard: EditClip? = null,
+    /** Tryb zaznaczania wielu zdjęć w kolejce i zaznaczone id. */
+    val selecting: Boolean = false,
+    val checked: Set<String> = emptySet(),
     val exporting: Boolean = false,
     val message: String? = null
 ) {
@@ -201,6 +214,93 @@ class StudioViewModel(app: Application) : AndroidViewModel(app) {
     fun setSaturation(v: Float) = style { copy(saturation = v) }
     fun setTemperature(v: Float) = style { copy(temperature = v) }
     fun setStrength(v: Float) = style { copy(strength = v) }
+
+    // ── retusz, kopiowanie ustawień, edycja zbiorcza, presety użytkownika ──
+
+    private val userPresetDir = File(app.filesDir, "user_presets").apply { mkdirs() }
+
+    init {
+        viewModelScope.launch(Dispatchers.IO) {
+            val loaded = userPresetDir.listFiles { f -> f.extension == "properties" }?.sortedBy { it.name }
+                ?.mapNotNull { f -> UserPresetCodec.decode(f.readText()) } ?: emptyList()
+            _state.update { it.copy(userPresets = loaded) }
+        }
+    }
+
+    fun setSmooth(v: Float) = geo { copy(smooth = v) }
+    fun setStraighten(v: Float) = geo { copy(straighten = v) }
+    fun setGrid(on: Boolean) = _state.update { it.copy(showGrid = on) }
+    fun setThumbStyled(on: Boolean) = _state.update { it.copy(thumbStyled = on) }
+
+    fun copySettings() = _state.update { s ->
+        EditOps.clipOf(s)?.let { s.copy(clipboard = it, message = "Skopiowano ustawienia zdjęcia") } ?: s
+    }
+
+    fun pasteSettings() = _state.update { s ->
+        val clip = s.clipboard; val id = s.selectedId
+        if (clip == null || id == null) s else EditOps.applyClip(s, setOf(id), clip).copy(defaultStyle = clip.style, message = "Wklejono ustawienia")
+    }
+
+    /** Styl zaznaczonego zdjęcia dla wszystkich zdjęć w kolejce (i jako domyślny dla nowych). */
+    fun applyToAll() = _state.update { s ->
+        EditOps.applyStyle(s, s.photos.map { it.id }.toSet(), s.style, asDefault = true).copy(message = "Zastosowano styl do wszystkich zdjęć")
+    }
+
+    fun startSelecting(id: String) = _state.update { it.copy(selecting = true, checked = it.checked + id, selectedId = id) }
+    fun toggleChecked(id: String) = _state.update {
+        val c = if (id in it.checked) it.checked - id else it.checked + id
+        it.copy(checked = c)
+    }
+    fun checkAll() = _state.update { s -> s.copy(checked = s.photos.map { it.id }.toSet()) }
+    fun cancelSelecting() = _state.update { it.copy(selecting = false, checked = emptySet()) }
+
+    /** Styl zaznaczonego (źródłowego) zdjęcia dla wszystkich zaznaczonych miniatur. */
+    fun applyStyleToChecked() = _state.update { s ->
+        EditOps.applyStyle(s, s.checked, s.style).copy(selecting = false, checked = emptySet(), message = "Zastosowano styl do ${s.checked.size} zdjęć")
+    }
+
+    fun pasteToChecked() = _state.update { s ->
+        val clip = s.clipboard
+        if (clip == null) s.copy(message = "Najpierw skopiuj ustawienia zdjęcia")
+        else EditOps.applyClip(s, s.checked, clip).copy(selecting = false, checked = emptySet(), message = "Wklejono ustawienia do ${s.checked.size} zdjęć")
+    }
+
+    fun saveUserPreset(name: String) {
+        val clean = name.trim().take(40)
+        if (clean.isEmpty()) return
+        val preset = UserPreset("up_" + System.currentTimeMillis(), clean, _state.value.style)
+        viewModelScope.launch(Dispatchers.IO) { File(userPresetDir, preset.id + ".properties").writeText(UserPresetCodec.encode(preset)) }
+        _state.update { it.copy(userPresets = it.userPresets + preset, message = "Zapisano preset „$clean”") }
+    }
+
+    fun selectUserPreset(p: UserPreset) { _state.update { withStyle(it, p.style).copy(step = 1) }; touchSelected() }
+
+    fun deleteUserPreset(p: UserPreset) {
+        File(userPresetDir, p.id + ".properties").delete()
+        _state.update { it.copy(userPresets = it.userPresets.filter { u -> u.id != p.id }) }
+    }
+
+    /** Nazwa aktualnego stylu (preset użytkownika, look albo etykieta presetu bazowego) – do eksportu .xmp. */
+    fun currentStyleName(): String {
+        val s = _state.value
+        return s.userPresets.firstOrNull { it.style == s.style }?.name ?: s.style.look?.name
+            ?: s.style.preset.label.trimStart('★', ' ')
+    }
+
+    /** Zapis aktualnego stylu jako .xmp do pliku wskazanego przez użytkownika (SAF). */
+    fun exportXmp(uri: Uri) {
+        val s = _state.value
+        val xmp = XmpExport.export(currentStyleName(), s.style)
+        viewModelScope.launch {
+            val msg = withContext(Dispatchers.IO) {
+                runCatching {
+                    getApplication<Application>().contentResolver.openOutputStream(uri, "wt")!!.use { it.write(xmp.toByteArray(Charsets.UTF_8)) }
+                    "Wyeksportowano preset .xmp"
+                }.getOrElse { "Eksport .xmp nie powiódł się: ${it.message}" }
+            }
+            _state.update { it.copy(message = msg) }
+        }
+    }
 
     fun selectLook(l: LookParams) { _state.update { withStyle(it, EditStyle.of(l)).copy(step = 1) }; touchSelected() }
 

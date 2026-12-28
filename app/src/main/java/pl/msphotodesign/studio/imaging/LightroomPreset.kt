@@ -63,7 +63,7 @@ object LightroomPreset {
             ?: Regex("""(?:title|internalName)\s*=\s*"([^"]+)"""").find(text)?.groupValues?.get(1)
             ?: fallbackName
         return LookParams(
-            id = id, name = name.trim().ifBlank { fallbackName },
+            id = id, name = name.replace("&lt;", "<").replace("&gt;", ">").replace("&quot;", "\"").replace("&amp;", "&").trim().ifBlank { fallbackName },
             exposure = (exposure ?: 0f).coerceIn(-5f, 5f),
             contrast = ((contrast ?: 0f) / 100f).coerceIn(-1f, 1f),
             highlights = ((highlights ?: 0f) / 100f).coerceIn(-1f, 1f),

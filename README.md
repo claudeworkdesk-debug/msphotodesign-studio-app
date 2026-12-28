@@ -35,6 +35,18 @@ Motyw: ciemne studio (`#121212`, karty `#1E1E1E`, akcenty `#2E7D32` / `#4CAF50`,
   Eksport zapisuje przetworzony JPG (do 6000 px dłuższego boku, z ramką i podpisem, jeśli włączone)
   w `Pictures/msphotodesign/<nazwa wydarzenia>/`.
 
+## Retusz, edycja zbiorcza i własne presety
+
+- **Retusz portretu (per zdjęcie):** wygładzanie skóry 0–100% (maska barwy skóry, ograniczana do twarzy, jeśli
+  `android.media.FaceDetector` je wykryje; filtr dwustronny na zmniejszonej mapie, działa pasami także dla 30 Mpx),
+  prostowanie horyzontu -10°..+10° z automatycznym kadrowaniem (bez pustych rogów) oraz siatka „trzecich” w podglądzie
+  (tylko nakładka, nie trafia do wydruku ani eksportu). Retusz działa w podglądzie, wydruku i eksporcie JPG.
+- **Miniatury ze stylem:** przełącznik w kolejce renderuje miniatury (360 px, w tle, cache LRU) z własnym stylem każdego zdjęcia.
+- **Kopiuj / wklej ustawienia, zaznaczanie zbiorcze:** przytrzymaj miniaturę, by zaznaczyć wiele zdjęć; pasek akcji
+  (zaznacz wszystkie, zastosuj styl, wklej, anuluj). „Zastosuj do wszystkich” ustawia styl także jako domyślny.
+- **Moje presety:** „Zapisz jako preset” zapisuje aktualny styl trwale (`files/user_presets`); „Eksportuj do .xmp” tworzy preset
+  Camera Raw / Lightroom (look 1:1; style suwakowe tylko jako przybliżenie – Glow to ujemna Clarity).
+
 ## Architektura
 
 | Warstwa | Zawartość |

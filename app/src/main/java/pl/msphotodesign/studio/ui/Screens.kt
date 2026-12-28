@@ -1,4 +1,4 @@
-@file:OptIn(ExperimentalLayoutApi::class, ExperimentalMaterial3Api::class)
+@file:OptIn(ExperimentalLayoutApi::class, ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
 
 package pl.msphotodesign.studio.ui
 
@@ -7,10 +7,12 @@ import android.content.Intent
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
@@ -25,6 +27,7 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -82,10 +85,8 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import coil.compose.AsyncImage
-import coil.request.ImageRequest
-import coil.size.Size
 import pl.msphotodesign.studio.data.BwPreset
+import pl.msphotodesign.studio.data.Geometry
 import pl.msphotodesign.studio.data.ImportSettings
 import pl.msphotodesign.studio.data.PhotoItem
 import pl.msphotodesign.studio.data.PhotoStatus
@@ -94,7 +95,6 @@ import pl.msphotodesign.studio.data.PrintState
 import pl.msphotodesign.studio.data.SourceType
 import pl.msphotodesign.studio.vm.StudioViewModel
 import pl.msphotodesign.studio.vm.UiState
-import java.io.File
 
 // ═══════════════════════ KOLUMNA 1: IMPORT ═══════════════════════
 
@@ -128,6 +128,7 @@ fun ImportColumn(s: UiState, vm: StudioViewModel, onPhotoOpened: () -> Unit, mod
                     Text("ZMIEŃ", color = Studio.Green, fontSize = 11.sp, fontWeight = FontWeight.Bold)
                 }
                 Text(s.camera.label, color = Studio.TextLo, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                QueueExtras(s, vm)
             }
         }
 
@@ -144,9 +145,13 @@ fun ImportColumn(s: UiState, vm: StudioViewModel, onPhotoOpened: () -> Unit, mod
                 horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 items(s.photos, key = { it.id }) { p ->
-                    PhotoThumb(p, p.id == s.selectedId, s.printing?.photoId == p.id) {
-                        vm.select(p.id, goToEdit = true); onPhotoOpened()
-                    }
+                    PhotoThumb(
+                        p, p.id == s.selectedId, s.printing?.photoId == p.id,
+                        onClick = { if (s.selecting) vm.toggleChecked(p.id) else { vm.select(p.id, goToEdit = true); onPhotoOpened() } },
+                        look = if (s.thumbStyled) ThumbLook(s.styleFor(p.id), s.geometries[p.id] ?: Geometry()) else null,
+                        checked = if (s.selecting) p.id in s.checked else null,
+                        onLongClick = { vm.startSelecting(p.id) }
+                    )
                 }
             }
         }
@@ -165,18 +170,18 @@ fun ImportColumn(s: UiState, vm: StudioViewModel, onPhotoOpened: () -> Unit, mod
 }
 
 @Composable
-fun PhotoThumb(p: PhotoItem, selected: Boolean, printingNow: Boolean, onClick: () -> Unit) {
-    val ctx = LocalContext.current
+fun PhotoThumb(
+    p: PhotoItem, selected: Boolean, printingNow: Boolean, onClick: () -> Unit,
+    look: ThumbLook? = null, checked: Boolean? = null, onLongClick: (() -> Unit)? = null
+) {
     val now = selected || printingNow
     Box(
         Modifier.aspectRatio(2f / 3f).clip(RoundedCornerShape(10.dp)).background(Studio.Card)
             .border(if (selected) 2.dp else 1.dp, if (selected) Color.White else Studio.Border, RoundedCornerShape(10.dp))
-            .clickable(onClick = onClick)
+            .combinedClickable(onClick = onClick, onLongClick = onLongClick)
     ) {
-        AsyncImage(
-            ImageRequest.Builder(ctx).data(File(p.path)).size(Size(420, 630)).crossfade(true).build(),
-            p.name, Modifier.fillMaxSize(), contentScale = ContentScale.Crop
-        )
+        PhotoThumbImage(p, look)
+        if (checked != null) SelectionMark(checked, Modifier.align(Alignment.TopEnd).padding(6.dp))
         if (p.isRaw) Text("RAW", Modifier.align(Alignment.Center), color = Studio.TextLo, fontWeight = FontWeight.Bold)
         Box(Modifier.padding(6.dp).align(Alignment.TopStart)) {
             when {
@@ -228,7 +233,14 @@ fun EditorColumn(s: UiState, vm: StudioViewModel, modifier: Modifier = Modifier,
                     Text("Podgląd przed/po", color = if (compare) Color.White else Color.Black, fontSize = 12.sp, fontWeight = FontWeight.Bold)
                 }
             }
-            StylePanel(s, vm)
+            // na tablecie panele stylów i retuszu przewijają się w ograniczonej wysokości, by nie zjadać podglądu
+            Column(
+                if (scrollable) Modifier else Modifier.heightIn(max = 360.dp).verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                StylePanel(s, vm)
+                EditorExtras(s, vm)
+            }
         }
     }
     if (scrollable) body(modifier.fillMaxWidth().verticalScroll(rememberScrollState()))
@@ -259,6 +271,7 @@ private fun PreviewArea(s: UiState, vm: StudioViewModel, compare: Boolean, modif
                     },
                     contentScale = ContentScale.Fit
                 )
+                if (s.showGrid) ThirdsOverlay(bmp.width, bmp.height, Modifier.fillMaxSize())
             }
         }
         if (s.previewBusy) LinearProgressIndicator(Modifier.align(Alignment.TopCenter).fillMaxWidth(), color = Studio.Green, trackColor = Color.Transparent)
@@ -267,7 +280,7 @@ private fun PreviewArea(s: UiState, vm: StudioViewModel, compare: Boolean, modif
 }
 
 @Composable
-private fun PresetChip(label: String, selected: Boolean, onClick: () -> Unit) {
+internal fun PresetChip(label: String, selected: Boolean, onClick: () -> Unit) {
     FilterChip(
         selected, onClick,
         label = { Text(label, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis) },
@@ -327,6 +340,7 @@ private fun StylePanel(s: UiState, vm: StudioViewModel) {
                     color = Studio.TextLo, fontSize = 10.sp, lineHeight = 13.sp
                 )
             }
+            UserPresetsSection(s, vm)
             BoxWithConstraints {
                 val two = maxWidth > 520.dp
                 val p = s.style.preset

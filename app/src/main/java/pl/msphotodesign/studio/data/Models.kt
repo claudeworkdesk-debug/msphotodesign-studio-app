@@ -120,8 +120,18 @@ data class EditStyle(
     }
 }
 
-/** Geometria kadru dla pojedynczego zdjęcia: obrót w ćwiartkach oraz przesunięcie kadru (-1..1). */
-data class Geometry(val quarterTurns: Int = 0, val panX: Float = 0f, val panY: Float = 0f)
+/**
+ * Geometria kadru i retusz pojedynczego zdjęcia: obrót w ćwiartkach, przesunięcie kadru (-1..1),
+ * prostowanie horyzontu w stopniach (-10..10, dodatnie = zgodnie z ruchem wskazówek zegara)
+ * oraz wygładzanie skóry (0..1).
+ */
+data class Geometry(
+    val quarterTurns: Int = 0,
+    val panX: Float = 0f,
+    val panY: Float = 0f,
+    val straighten: Float = 0f,
+    val smooth: Float = 0f
+)
 
 enum class PrintState(val label: String) {
     QUEUED("W kolejce"),

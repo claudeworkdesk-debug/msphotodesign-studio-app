@@ -19,6 +19,7 @@ import pl.msphotodesign.studio.data.ExifInfo
 import pl.msphotodesign.studio.data.Geometry
 import java.io.File
 import java.io.FileOutputStream
+import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
@@ -136,12 +137,23 @@ object ImageIO {
         }
 
         val photo = Bitmap.createBitmap(rw, rh, Bitmap.Config.ARGB_8888)
-        Canvas(photo).drawBitmap(
+        val canvas = Canvas(photo)
+        if (abs(geo.straighten) > 0.01f) {
+            // prostowanie: obrót wokół środka + powiększenie tak, by w rogach nie było pustych pól
+            val k = Retouch.straightenScale(rw.toFloat(), rh.toFloat(), geo.straighten)
+            canvas.rotate(geo.straighten, rw / 2f, rh / 2f)
+            canvas.scale(k, k, rw / 2f, rh / 2f)
+        }
+        canvas.drawBitmap(
             rotated, crop, Rect(0, 0, rw, rh),
             Paint(Paint.FILTER_BITMAP_FLAG or Paint.ANTI_ALIAS_FLAG)
         )
         if (rotated !== src) rotated.recycle()
-        if (processed) BwGlowEngine.apply(photo, style)
+        if (processed) {
+            // wygładzanie skóry przed stylem, bo maska skóry korzysta z oryginalnych barw
+            Retouch.smoothSkin(photo, geo.smooth)
+            BwGlowEngine.apply(photo, style)
+        }
 
         val out = Bitmap.createBitmap(cw, ch, Bitmap.Config.ARGB_8888)
         val c = Canvas(out)

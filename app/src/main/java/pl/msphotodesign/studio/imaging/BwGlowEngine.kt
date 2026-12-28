@@ -206,7 +206,7 @@ object BwGlowEngine {
         }
     }
 
-    private fun boxBlur(src: FloatArray, w: Int, h: Int, r: Int): FloatArray {
+    internal fun boxBlur(src: FloatArray, w: Int, h: Int, r: Int): FloatArray {
         val tmp = FloatArray(src.size)
         val out = FloatArray(src.size)
         val div = (2 * r + 1).toFloat()
