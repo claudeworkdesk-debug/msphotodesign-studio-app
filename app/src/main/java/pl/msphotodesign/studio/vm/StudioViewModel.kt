@@ -42,7 +42,10 @@ import java.util.UUID
 data class UiState(
     val photos: List<PhotoItem> = emptyList(),
     val selectedId: String? = null,
-    val style: EditStyle = EditStyle(),
+    /** Styl domyślny (ostatnio wybrany) – dziedziczą go zdjęcia bez własnego stylu. */
+    val defaultStyle: EditStyle = EditStyle(),
+    /** Style ustawione indywidualnie dla zdjęć (klucz = id zdjęcia). */
+    val styles: Map<String, EditStyle> = emptyMap(),
     val geometries: Map<String, Geometry> = emptyMap(),
     val frame: Boolean = true,
     val signature: Boolean = true,
@@ -64,8 +67,15 @@ data class UiState(
 ) {
     val selected: PhotoItem? get() = photos.firstOrNull { it.id == selectedId }
     val geometry: Geometry get() = selectedId?.let { geometries[it] } ?: Geometry()
+    /** Efektywny styl zaznaczonego zdjęcia. */
+    val style: EditStyle get() = selectedId?.let { styles[it] } ?: defaultStyle
+    fun styleFor(photoId: String): EditStyle = styles[photoId] ?: defaultStyle
     val printing: PrintJobItem? get() = queue.firstOrNull { it.state == PrintState.SENDING || it.state == PrintState.DIALOG }
 }
+
+/** Ustawia styl zaznaczonego zdjęcia i jednocześnie styl domyślny (dla kolejnych zdjęć). */
+internal fun withStyle(s: UiState, st: EditStyle): UiState =
+    s.copy(defaultStyle = st, styles = s.selectedId?.let { s.styles + (it to st) } ?: s.styles)
 
 private data class RenderKey(val id: String?, val style: EditStyle, val geo: Geometry, val frame: Boolean, val sig: Boolean)
 private data class PrintRequest(val jobId: String, val photoId: String)
@@ -186,13 +196,13 @@ class StudioViewModel(app: Application) : AndroidViewModel(app) {
         s.copy(photos = s.photos.map { if (it.id == id) it.copy(status = f(it.status)) else it })
     }
 
-    fun setPreset(p: BwPreset) { _state.update { it.copy(style = EditStyle.of(p), step = 1) }; touchSelected() }
+    fun setPreset(p: BwPreset) { _state.update { withStyle(it, EditStyle.of(p)).copy(step = 1) }; touchSelected() }
 
     fun setSaturation(v: Float) = style { copy(saturation = v) }
     fun setTemperature(v: Float) = style { copy(temperature = v) }
     fun setStrength(v: Float) = style { copy(strength = v) }
 
-    fun selectLook(l: LookParams) { _state.update { it.copy(style = EditStyle.of(l), step = 1) }; touchSelected() }
+    fun selectLook(l: LookParams) { _state.update { withStyle(it, EditStyle.of(l)).copy(step = 1) }; touchSelected() }
 
     /** Import presetów Lightroom (.xmp / .lrtemplate) wskazanych przez użytkownika. */
     fun importLooks(uris: List<Uri>) {
@@ -225,7 +235,11 @@ class StudioViewModel(app: Application) : AndroidViewModel(app) {
         if (l.builtIn) return
         File(presetDir, l.id).delete()
         _state.update { s ->
-            s.copy(looks = s.looks.filter { it.id != l.id }, style = if (s.style.look?.id == l.id) EditStyle() else s.style)
+            s.copy(
+                looks = s.looks.filter { it.id != l.id },
+                defaultStyle = if (s.defaultStyle.look?.id == l.id) EditStyle() else s.defaultStyle,
+                styles = s.styles.mapValues { (_, v) -> if (v.look?.id == l.id) EditStyle() else v }
+            )
         }
     }
 
@@ -235,7 +249,7 @@ class StudioViewModel(app: Application) : AndroidViewModel(app) {
     fun setShadows(v: Float) = style { copy(shadows = v) }
 
     private fun style(f: EditStyle.() -> EditStyle) {
-        _state.update { it.copy(style = it.style.f(), step = 1) }
+        _state.update { withStyle(it, it.style.f()).copy(step = 1) }
         touchSelected()
     }
 
@@ -346,7 +360,7 @@ class StudioViewModel(app: Application) : AndroidViewModel(app) {
                 withContext(Dispatchers.Default) {
                     // 1200x1800 px = 10x15 cm @ 300 DPI
                     val src = ImageIO.decode(photo.path, ImageIO.PRINT_LONG) ?: error("Nie można odczytać zdjęcia")
-                    val out = ImageIO.render(src, geo, st.style, st.frame, st.signature, ImageIO.PRINT_LONG)
+                    val out = ImageIO.render(src, geo, st.styleFor(photo.id), st.frame, st.signature, ImageIO.PRINT_LONG)
                     ImageIO.saveJpeg(out, file, 96)
                     out.recycle(); src.recycle()
                     if (job.saveToDisk) savedNote = saveFullRes(photo, geo, st)
@@ -396,9 +410,9 @@ class StudioViewModel(app: Application) : AndroidViewModel(app) {
             try {
                 val src = ImageIO.decode(photo.path, long) ?: error("Nie można odczytać zdjęcia")
                 val target = minOf(long, maxOf(src.width, src.height).coerceAtLeast(ImageIO.PRINT_LONG))
-                val out = ImageIO.render(src, geo, st.style, st.frame, st.signature, target)
+                val out = ImageIO.render(src, geo, st.styleFor(photo.id), st.frame, st.signature, target)
                 src.recycle()
-                val name = photo.name.substringBeforeLast('.') + (if (st.style.preset.mono) "_BW_" else "_EDIT_") + System.currentTimeMillis() % 100000 + ".jpg"
+                val name = photo.name.substringBeforeLast('.') + (if (st.styleFor(photo.id).preset.mono) "_BW_" else "_EDIT_") + System.currentTimeMillis() % 100000 + ".jpg"
                 val where = ImageIO.saveToGallery(getApplication(), out, name, event, 95)
                 out.recycle()
                 return "Zapisano: $where"
