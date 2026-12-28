@@ -68,7 +68,7 @@ fun SettingsButton(s: UiState, vm: StudioViewModel) {
     if (s.ops.kiosk) {
         Icon(
             Icons.Filled.Lock, "Przytrzymaj, aby wyjść z trybu kiosk", tint = Studio.Orange,
-            modifier = Modifier.size(36.dp).padding(6.dp).pointerInput(Unit) {
+            modifier = Modifier.size(36.dp).padding(6.dp).pointerInput(s.ops.hasPin) {
                 detectTapGestures(onLongPress = { if (s.ops.hasPin) askExit = true else vm.exitKiosk(null) })
             }
         )

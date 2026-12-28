@@ -171,7 +171,7 @@ fun Badge(text: String, bg: Color, fg: Color = Color.White, border: Color? = nul
 
 /** Przełącznik trybu interfejsu: PROSTA | ZAAWANSOWANA. */
 @Composable
-fun ModeToggle(advanced: Boolean, onChange: (Boolean) -> Unit, modifier: Modifier = Modifier) {
+fun ModeToggle(advanced: Boolean, onChange: (Boolean) -> Unit, modifier: Modifier = Modifier, fill: Boolean = false) {
     Row(
         modifier.clip(RoundedCornerShape(50)).background(Studio.Card).border(1.dp, Studio.Border, RoundedCornerShape(50)).padding(3.dp)
     ) {
@@ -179,7 +179,7 @@ fun ModeToggle(advanced: Boolean, onChange: (Boolean) -> Unit, modifier: Modifie
             val on = advanced == adv
             Text(
                 label,
-                Modifier.weight(1f).clip(RoundedCornerShape(50))
+                (if (fill) Modifier.weight(1f) else Modifier).clip(RoundedCornerShape(50))
                     .background(if (on) Studio.GreenDark else Color.Transparent)
                     .clickable { onChange(adv) }.padding(horizontal = 12.dp, vertical = 7.dp),
                 color = if (on) Color.White else Studio.TextMid, fontWeight = FontWeight.Bold, fontSize = 11.sp,

@@ -117,7 +117,8 @@ private fun Header(s: UiState, vm: StudioViewModel, tablet: Boolean) {
     val (pDot, pText) = printerPill(s)
     val prn: @Composable (Modifier) -> Unit = { m ->
         StatusPill("DRUKARKA", "Canon SELPHY CP1500", pText, pDot, m) {
-            if (s.ops.printMode == PrintMode.IPP) vm.showSettings(true) else runCatching { ctx.startActivity(Intent(Settings.ACTION_PRINT_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
+            if (s.ops.kiosk) Unit // w trybie kiosk pigułka nie otwiera ustawień ani systemowych ustawień druku
+            else if (s.ops.printMode == PrintMode.IPP) vm.showSettings(true) else runCatching { ctx.startActivity(Intent(Settings.ACTION_PRINT_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
         }
     }
 
@@ -141,7 +142,7 @@ private fun Header(s: UiState, vm: StudioViewModel, tablet: Boolean) {
                 BrandLogo(Modifier.weight(1f), compact = true)
                 if (s.advanced || s.ops.kiosk) SettingsButton(s, vm)
             }
-            if (!s.ops.kiosk) ModeToggle(s.advanced, vm::setAdvanced, Modifier.fillMaxWidth())
+            if (!s.ops.kiosk) ModeToggle(s.advanced, vm::setAdvanced, Modifier.fillMaxWidth(), fill = true)
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 cam(Modifier.weight(1f)); prn(Modifier.weight(1f))
             }
