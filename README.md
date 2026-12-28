@@ -35,6 +35,19 @@ Motyw: ciemne studio (`#121212`, karty `#1E1E1E`, akcenty `#2E7D32` / `#4CAF50`,
   Eksport zapisuje przetworzony JPG (do 6000 px dłuższego boku, z ramką i podpisem, jeśli włączone)
   w `Pictures/msphotodesign/<nazwa wydarzenia>/`.
 
+## Obsługa eventu: trwałość, oceny, statystyki, kopia, IPP
+
+- **Trwały stan** (`state.json` w filesDir, zapis atomowy z debounce): statusy, oceny, tagi, styl, geometrie, kolejka druku, statystyki.
+  Po restarcie zadania QUEUED wracają do kolejki, a DIALOG/SENDING są oznaczone „Przerwano – ponów” (przycisk PONÓW).
+- **Ustawienia** (koło zębate w nagłówku): nie wygaszaj ekranu, tryb kiosk (przypięcie ekranu, blokada Wstecz, wyjście przez
+  przytrzymanie kłódki + opcjonalny PIN 4 cyfry jako hash z solą), tryb druku, statystyki i kaseta, kopia zapasowa.
+- **Oceny i filtry:** 1–5★, odrzucenie, tag; filtry (≥3★, odrzucone, (nie)wydrukowane), sortowanie, zakres godzin, szukanie po nazwie/tagu.
+  Odrzucone zdjęcia nie są auto-drukowane.
+- **Statystyki i papier:** liczniki wydarzenia, wykres wydruków na godzinę, licznik kasety (domyślnie 108), blokada druku przy 0.
+- **Kopia zapasowa:** folder wybrany przez SAF (pendrive OTG), kopia przyrostowa oryginałów i eksportów, opcjonalnie automatyczna.
+- **Druk IPP (eksperymentalny):** `print/ipp/` – klient IPP/1.1 na surowym gnieździe HTTP związanym z Wi-Fi, wykrywanie mDNS
+  (`_ipp._tcp`), stan drukarki w pigułce, fallback do okna systemowego. Nie był testowany z fizyczną drukarką.
+
 ## Architektura
 
 | Warstwa | Zawartość |

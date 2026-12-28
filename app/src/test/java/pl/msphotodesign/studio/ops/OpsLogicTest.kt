@@ -93,6 +93,14 @@ class OpsLogicTest {
     }
 
     @Test
+    fun batteryHysteresis() {
+        assertEquals(BatteryTier.LOW, BatteryPolicy.settle(BatteryTier.LOW, 22, false))   // 21-24% nadal ostrzeżenie
+        assertEquals(BatteryTier.OK, BatteryPolicy.settle(BatteryTier.LOW, 25, false))
+        assertEquals(BatteryTier.OK, BatteryPolicy.settle(BatteryTier.CRITICAL, 8, true))  // ładowanie kasuje
+        assertEquals(BatteryTier.CRITICAL, BatteryPolicy.settle(BatteryTier.OK, 9, false))
+    }
+
+    @Test
     fun alertsList() {
         val a = AlertBuilder.build(BatteryInfo(15, false), 8, PaperState(108, 0))
         assertEquals(listOf("tablet:LOW", "camera:CRITICAL", "paper:EMPTY"), a.map { it.key })

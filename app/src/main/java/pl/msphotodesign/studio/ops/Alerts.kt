@@ -11,6 +11,12 @@ object BatteryPolicy {
         else -> BatteryTier.OK
     }
 
+    /** Poziom z histerezą: wyjście z ostrzeżenia dopiero od 25%, żeby wahania 20/21% nie powtarzały komunikatu. */
+    fun settle(prev: BatteryTier, level: Int?, charging: Boolean): BatteryTier {
+        val raw = tier(level, charging)
+        return if (raw == BatteryTier.OK && prev != BatteryTier.OK && !charging && level != null && level < 25) prev else raw
+    }
+
     /** Powiadamiamy (snackbar) tylko przy pogorszeniu poziomu – bez spamu przy każdej zmianie procentu. */
     fun shouldNotify(prev: BatteryTier, now: BatteryTier) = now > prev
 }

@@ -6,12 +6,19 @@ import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.FlowPreview
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.debounce
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
@@ -24,7 +31,10 @@ import pl.msphotodesign.studio.data.ImportSettings
 import pl.msphotodesign.studio.data.BuiltInLooks
 import pl.msphotodesign.studio.data.LookParams
 import pl.msphotodesign.studio.imaging.LightroomPreset
+import pl.msphotodesign.studio.data.PersistedState
 import pl.msphotodesign.studio.data.PhotoItem
+import pl.msphotodesign.studio.data.PhotoMeta
+import pl.msphotodesign.studio.data.StateJson
 import pl.msphotodesign.studio.data.PhotoStatus
 import pl.msphotodesign.studio.data.PrintJobItem
 import pl.msphotodesign.studio.data.PrintState
@@ -32,7 +42,30 @@ import pl.msphotodesign.studio.data.SourceState
 import pl.msphotodesign.studio.data.SourceType
 import pl.msphotodesign.studio.imaging.ImageIO
 import pl.msphotodesign.studio.importer.ImportManager
+import pl.msphotodesign.studio.ops.Alert
+import pl.msphotodesign.studio.ops.AlertBuilder
+import pl.msphotodesign.studio.ops.BackupManager
+import pl.msphotodesign.studio.ops.BackupStatus
+import pl.msphotodesign.studio.ops.BatteryInfo
+import pl.msphotodesign.studio.ops.BatteryMonitor
+import pl.msphotodesign.studio.ops.BatteryPolicy
+import pl.msphotodesign.studio.ops.BatteryTier
+import pl.msphotodesign.studio.ops.EventStats
+import pl.msphotodesign.studio.ops.OpsSettings
+import pl.msphotodesign.studio.ops.PaperLevel
+import pl.msphotodesign.studio.ops.PaperState
+import pl.msphotodesign.studio.ops.PhotoFilter
+import pl.msphotodesign.studio.ops.PinLock
+import pl.msphotodesign.studio.ops.PrintMode
+import pl.msphotodesign.studio.ops.QueueRecovery
 import pl.msphotodesign.studio.print.PrintController
+import pl.msphotodesign.studio.print.ipp.DiscoveredPrinter
+import pl.msphotodesign.studio.print.ipp.IppBlocked
+import pl.msphotodesign.studio.print.ipp.IppDiscovery
+import pl.msphotodesign.studio.print.ipp.IppEndpoint
+import pl.msphotodesign.studio.print.ipp.IppPrinterService
+import pl.msphotodesign.studio.print.ipp.IppUnavailable
+import pl.msphotodesign.studio.print.ipp.PrinterSnapshot
 import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -55,6 +88,17 @@ data class UiState(
     val printedToday: Int = 0,
     val step: Int = 0,
     val showSourceDialog: Boolean = false,
+    val showSettings: Boolean = false,
+    val ops: OpsSettings = OpsSettings(),
+    val filter: PhotoFilter = PhotoFilter(),
+    val stats: EventStats = EventStats(),
+    val paper: PaperState = PaperState(),
+    val tabletBattery: BatteryInfo = BatteryInfo(),
+    val dismissedAlerts: Set<String> = emptySet(),
+    val printer: PrinterSnapshot? = null,
+    val discoveredPrinters: List<DiscoveredPrinter> = emptyList(),
+    val discovering: Boolean = false,
+    val backup: BackupStatus = BackupStatus(),
     val preview: Bitmap? = null,
     val previewBefore: Bitmap? = null,
     val previewBusy: Boolean = false,
@@ -63,6 +107,9 @@ data class UiState(
     val message: String? = null
 ) {
     val selected: PhotoItem? get() = photos.firstOrNull { it.id == selectedId }
+    val visiblePhotos: List<PhotoItem> get() = filter.apply(photos)
+    val ratedCount: Int get() = photos.count { it.rating > 0 }
+    val alerts: List<Alert> get() = AlertBuilder.build(tabletBattery, camera.battery, paper).filter { it.key !in dismissedAlerts }
     val geometry: Geometry get() = selectedId?.let { geometries[it] } ?: Geometry()
     val printing: PrintJobItem? get() = queue.firstOrNull { it.state == PrintState.SENDING || it.state == PrintState.DIALOG }
 }
@@ -78,15 +125,29 @@ class StudioViewModel(app: Application) : AndroidViewModel(app) {
     private val presetDir = File(app.filesDir, "presets").apply { mkdirs() }
     private val dayFmt = SimpleDateFormat("yyyy-MM-dd", Locale.US)
 
+    private val stateFile = File(app.filesDir, "state.json")
+    private val ioLock = Any()
+    private val persisted: PersistedState = StateJson.read(stateFile) ?: PersistedState()
+    private val statsMap = LinkedHashMap(persisted.stats)
+
     private val _state = MutableStateFlow(loadInitial())
     val state: StateFlow<UiState> = _state.asStateFlow()
 
     private val printChannel = Channel<PrintRequest>(Channel.UNLIMITED)
     private var previewSrc: Pair<String, Bitmap>? = null
 
+    private val ipp = IppPrinterService(app)
+    private val backupMgr = BackupManager(app, importDir)
+    private val backupMutex = Mutex()
+    private val backupKick = Channel<Unit>(Channel.CONFLATED)
+    private val batteryTiers = HashMap<String, BatteryTier>()
+    private val batteryMonitor = BatteryMonitor(app) { b -> onTabletBattery(b) }
+    private var printerMonitor: Job? = null
+    private var discoveryJob: Job? = null
+
     private val manager = ImportManager(
         app, viewModelScope, importDir,
-        onState = { s -> _state.update { it.copy(camera = s) } },
+        onState = { s -> _state.update { it.copy(camera = s) }; checkBattery("camera", "aparatu", s.battery, false) },
         onFile = { f, type -> onImported(f, type) }
     )
 
@@ -96,9 +157,22 @@ class StudioViewModel(app: Application) : AndroidViewModel(app) {
         val src = runCatching { SourceType.valueOf(prefs.getString("source", "DEMO")!!) }.getOrDefault(SourceType.DEMO)
         val printed = if (prefs.getString("printedDay", "") == today()) prefs.getInt("printed", 0) else 0
         val photos = importDir.listFiles { f -> f.isFile && f.extension.lowercase() in ImageIO.IMAGE_EXT }
-            ?.sortedByDescending { it.lastModified() }?.take(60)?.map { toItem(it, SourceType.DEMO) } ?: emptyList()
+            ?.sortedByDescending { it.lastModified() }?.take(200)?.map { withMeta(toItem(it, SourceType.DEMO)) } ?: emptyList()
+        val settings = ImportSettings(
+            source = src,
+            folderUri = prefs.getString("folderUri", null)?.let(Uri::parse),
+            wifiHost = prefs.getString("wifiHost", "192.168.1.1") ?: "192.168.1.1",
+            eventName = prefs.getString("event", "") ?: ""
+        )
+        val cap = prefs.getInt("paperCapacity", PaperState.DEFAULT_CAPACITY)
         return UiState(
             photos = photos,
+            style = persisted.style ?: EditStyle(),
+            geometries = persisted.geometries,
+            queue = QueueRecovery.recover(persisted.queue) { id -> photos.any { it.id == id } },
+            stats = statsMap[eventKey(settings)] ?: EventStats(),
+            paper = PaperState(cap, prefs.getInt("paperRemaining", cap).coerceIn(0, cap)),
+            ops = OpsSettings.load(prefs),
             selectedId = photos.firstOrNull()?.id,
             autoImport = prefs.getBoolean("autoImport", true),
             autoPrint = false,
@@ -106,14 +180,16 @@ class StudioViewModel(app: Application) : AndroidViewModel(app) {
             signature = prefs.getBoolean("signature", true),
             copies = prefs.getInt("copies", 1).coerceIn(1, 20),
             printedToday = printed,
-            settings = ImportSettings(
-                source = src,
-                folderUri = prefs.getString("folderUri", null)?.let(Uri::parse),
-                wifiHost = prefs.getString("wifiHost", "192.168.1.1") ?: "192.168.1.1",
-                eventName = prefs.getString("event", "") ?: ""
-            )
+            settings = settings
         )
     }
+
+    private fun eventKey(s: ImportSettings) = s.eventName.ifBlank { "(bez nazwy)" }
+
+    /** Nakłada trwałe metadane (status, ocena, odrzucenie, tag) na zdjęcie odczytane z dysku. */
+    private fun withMeta(p: PhotoItem): PhotoItem = persisted.photoMeta[p.id]?.let {
+        p.copy(status = it.status, rating = it.rating, rejected = it.rejected, tag = it.tag)
+    } ?: p
 
     init {
         // podgląd live: renderowanie w tle, przy każdej zmianie zadaje się tylko ostatni stan
@@ -130,6 +206,44 @@ class StudioViewModel(app: Application) : AndroidViewModel(app) {
             _state.update { it.copy(looks = BuiltInLooks.all + loaded) }
         }
         _state.value.let { manager.apply(it.settings, it.autoImport) }
+        startOps()
+    }
+
+    // ───────────── operacje: trwałość, baterie, kopia zapasowa, IPP ─────────────
+
+    @OptIn(FlowPreview::class)
+    private fun startOps() {
+        // zapis stanu z opóźnieniem (debounce); atomowo: plik tymczasowy + rename
+        viewModelScope.launch {
+            _state.map { snapshot(it) }.distinctUntilChanged().debounce(700).collect { snap ->
+                withContext(Dispatchers.IO) { synchronized(ioLock) { StateJson.write(stateFile, snap) } }
+            }
+        }
+        // zadania QUEUED sprzed restartu wracają do kolejki (najstarsze pierwsze)
+        _state.value.queue.filter { it.state == PrintState.QUEUED }.asReversed().forEach { printChannel.trySend(PrintRequest(it.id, it.photoId)) }
+        batteryMonitor.start()
+        viewModelScope.launch {
+            for (k in backupKick) {
+                delay(2000) // grupujemy kolejne zdjęcia w jedną przebiegową kopię
+                val o = _state.value.ops
+                if (o.autoBackup && o.backupUri != null) runBackup()
+            }
+        }
+        restartPrinterMonitor()
+    }
+
+    private fun snapshot(s: UiState) = PersistedState(
+        photoMeta = s.photos.associate { it.id to PhotoMeta(it.status, it.rating, it.rejected, it.tag) } + persisted.photoMeta.filterKeys { k -> s.photos.none { it.id == k } },
+        style = s.style,
+        geometries = s.geometries,
+        queue = s.queue.take(QueueRecovery.MAX_PERSISTED),
+        stats = LinkedHashMap(statsMap)
+    )
+
+    /** Natychmiastowy zapis (np. przy zatrzymaniu Activity), żeby nie zgubić zmian z okna debounce. */
+    fun flush() {
+        val snap = snapshot(_state.value)
+        synchronized(ioLock) { StateJson.write(stateFile, snap) }
     }
 
     // ───────────── import ─────────────
@@ -140,12 +254,16 @@ class StudioViewModel(app: Application) : AndroidViewModel(app) {
     )
 
     private suspend fun onImported(f: File, type: SourceType) {
-        val item = withContext(Dispatchers.IO) { toItem(f, type) }
+        val item = withContext(Dispatchers.IO) { withMeta(toItem(f, type)) }
+        var added = false
         _state.update { s ->
             if (s.photos.any { it.id == item.id }) s
-            else s.copy(photos = listOf(item) + s.photos, selectedId = s.selectedId ?: item.id)
+            else { added = true; s.copy(photos = listOf(item) + s.photos, selectedId = s.selectedId ?: item.id) }
         }
-        if (_state.value.autoPrint) enqueuePrint(item.id, save = false)
+        if (!added) return
+        mutateStats { it.onImported() }
+        if (_state.value.ops.autoBackup) backupKick.trySend(Unit)
+        if (_state.value.autoPrint) enqueuePrint(item.id, save = false, auto = true)
     }
 
     fun manualImport() = manager.manualImport()
@@ -161,7 +279,7 @@ class StudioViewModel(app: Application) : AndroidViewModel(app) {
     fun applySettings(s: ImportSettings) {
         prefs.edit().putString("source", s.source.name).putString("folderUri", s.folderUri?.toString())
             .putString("wifiHost", s.wifiHost).putString("event", s.eventName).apply()
-        _state.update { it.copy(settings = s, showSourceDialog = false) }
+        _state.update { it.copy(settings = s, showSourceDialog = false, stats = statsMap[eventKey(s)] ?: EventStats()) }
         manager.apply(s, _state.value.autoImport)
     }
 
@@ -287,7 +405,7 @@ class StudioViewModel(app: Application) : AndroidViewModel(app) {
 
     fun printSelected(save: Boolean) {
         val id = _state.value.selectedId ?: run { _state.update { it.copy(message = "Najpierw wybierz zdjęcie") }; return }
-        enqueuePrint(id, save)
+        enqueuePrint(id, save, auto = false)
     }
 
     /** Eksport do JPG (pełna rozdzielczość, z aktualnym stylem/ramką/podpisem) bez druku. */
@@ -304,13 +422,19 @@ class StudioViewModel(app: Application) : AndroidViewModel(app) {
                 "Eksport nie powiódł się: ${t.message}"
             }
             setStatus(photo.id) { if (it == PhotoStatus.WYDRUKOWANO) it else PhotoStatus.GOTOWE }
+            if (msg.startsWith("Zapisano")) { mutateStats { it.onExport() }; if (_state.value.ops.autoBackup) backupKick.trySend(Unit) }
             _state.update { it.copy(exporting = false, message = msg) }
         }
     }
 
-    private fun enqueuePrint(photoId: String, save: Boolean) {
+    private fun enqueuePrint(photoId: String, save: Boolean, auto: Boolean) {
         val s = _state.value
         val photo = s.photos.firstOrNull { it.id == photoId } ?: return
+        if (auto && photo.rejected) return // odrzucone zdjęcia nie są auto-drukowane
+        if (s.paper.level == PaperLevel.EMPTY) {
+            _state.update { it.copy(message = "Kaseta pusta – wymień kasetę i naciśnij „Nowa kaseta” w Ustawieniach") }
+            return
+        }
         val job = PrintJobItem(
             id = UUID.randomUUID().toString(), photoId = photoId, photoName = photo.name,
             copies = s.copies, state = PrintState.QUEUED, progress = 0f, saveToDisk = save
@@ -324,68 +448,124 @@ class StudioViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun clearFinished() = _state.update {
-        it.copy(queue = it.queue.filter { j -> j.state in setOf(PrintState.QUEUED, PrintState.PREPARING, PrintState.DIALOG, PrintState.SENDING) })
+        it.copy(queue = it.queue.filter { j -> j.state in setOf(PrintState.QUEUED, PrintState.PREPARING, PrintState.DIALOG, PrintState.SENDING, PrintState.INTERRUPTED) })
+    }
+
+    /** "Ponów" dla zadań przerwanych restartem lub zakończonych błędem. */
+    fun retryJob(id: String) {
+        val job = _state.value.queue.firstOrNull { it.id == id } ?: return
+        if (job.state != PrintState.INTERRUPTED && job.state != PrintState.FAILED) return
+        if (_state.value.paper.level == PaperLevel.EMPTY) {
+            _state.update { it.copy(message = "Kaseta pusta – wymień kasetę i naciśnij „Nowa kaseta” w Ustawieniach") }
+            return
+        }
+        updateJob(id) { it.copy(state = PrintState.QUEUED, progress = 0f, note = "Ponowiono") }
+        printChannel.trySend(PrintRequest(id, job.photoId))
     }
 
     private fun updateJob(id: String, f: (PrintJobItem) -> PrintJobItem) = _state.update { s ->
         s.copy(queue = s.queue.map { if (it.id == id) f(it) else it })
     }
 
-    /** Przetwarza zadania pojedynczo: render 300 DPI -> (zapis) -> okno wydruku -> śledzenie stanu. */
+    /** Przetwarza zadania pojedynczo: render 300 DPI -> (zapis) -> druk (IPP lub okno systemowe) -> śledzenie stanu. */
     private suspend fun printWorker() {
         for (req in printChannel) {
             val job = _state.value.queue.firstOrNull { it.id == req.jobId } ?: continue
-            if (job.state == PrintState.CANCELED) continue
-            val photo = _state.value.photos.firstOrNull { it.id == req.photoId } ?: continue
+            if (job.state != PrintState.QUEUED) continue // anulowane / już obsłużone
+            val photo = _state.value.photos.firstOrNull { it.id == req.photoId }
+            if (photo == null) {
+                updateJob(job.id) { it.copy(state = PrintState.FAILED, note = "Brak zdjęcia") }
+                continue
+            }
+            val file = File(printDir, "print_${job.id}.jpg")
             try {
                 updateJob(job.id) { it.copy(state = PrintState.PREPARING, progress = 0.1f) }
                 val st = _state.value
                 val geo = st.geometries[photo.id] ?: Geometry()
-                val file = File(printDir, "print_${job.id}.jpg")
+                val ippEp = if (st.ops.printMode == PrintMode.IPP) IppEndpoint.parse(st.ops.ippAddress) else null
                 var savedNote = ""
                 withContext(Dispatchers.Default) {
                     // 1200x1800 px = 10x15 cm @ 300 DPI
                     val src = ImageIO.decode(photo.path, ImageIO.PRINT_LONG) ?: error("Nie można odczytać zdjęcia")
-                    val out = ImageIO.render(src, geo, st.style, st.frame, st.signature, ImageIO.PRINT_LONG)
+                    var out = ImageIO.render(src, geo, st.style, st.frame, st.signature, ImageIO.PRINT_LONG)
+                    if (ippEp != null && out.width > out.height) { // drukarka dostaje zawsze pion (nośnik 4x6 w pionie)
+                        val rotated = Bitmap.createBitmap(out, 0, 0, out.width, out.height, android.graphics.Matrix().apply { postRotate(90f) }, true)
+                        out.recycle(); out = rotated
+                    }
                     ImageIO.saveJpeg(out, file, 96)
                     out.recycle(); src.recycle()
                     if (job.saveToDisk) savedNote = saveFullRes(photo, geo, st)
                 }
                 setStatus(photo.id) { if (it == PhotoStatus.WYDRUKOWANO) it else PhotoStatus.GOTOWE }
-                updateJob(job.id) { it.copy(state = PrintState.DIALOG, progress = 0.3f, note = savedNote) }
+                if (savedNote.startsWith("Zapisano")) mutateStats { it.onExport() }
 
-                val pj = withContext(Dispatchers.Main) { PrintController.print(photo.name, file, job.copies) }
-                var result: PrintState? = null
-                var waited = 0
-                while (result == null && waited < 1800) { // do 15 min
-                    delay(500); waited++
-                    val i = pj.info ?: continue
-                    when {
-                        pj.isCompleted -> result = PrintState.DONE
-                        pj.isFailed -> result = PrintState.FAILED
-                        pj.isCancelled -> result = PrintState.CANCELED
-                        pj.isStarted -> updateJob(job.id) { it.copy(state = PrintState.SENDING, progress = maxOf(it.progress, 0.7f)) }
-                        pj.isQueued -> updateJob(job.id) { it.copy(state = PrintState.SENDING, progress = maxOf(it.progress, 0.5f)) }
-                        pj.isBlocked -> updateJob(job.id) { it.copy(state = PrintState.SENDING, note = "Wstrzymane: " + (i.label ?: "sprawdź drukarkę")) }
+                var final: PrintState? = null
+                var note = savedNote
+                if (ippEp != null) {
+                    updateJob(job.id) { it.copy(state = PrintState.SENDING, progress = 0.3f, note = joinNote(savedNote, "IPP (eksperymentalne)")) }
+                    try {
+                        val r = ipp.print(ippEp, file, photo.name, job.copies) { p, n ->
+                            updateJob(job.id) { it.copy(state = PrintState.SENDING, progress = maxOf(it.progress, p), note = joinNote(savedNote, n)) }
+                        }
+                        final = r.state; note = joinNote(savedNote, r.note)
+                    } catch (e: IppBlocked) {
+                        final = PrintState.FAILED; note = joinNote(savedNote, e.message ?: "Drukarka niegotowa")
+                    } catch (e: IppUnavailable) {
+                        note = joinNote(savedNote, "IPP nieudane (${e.message}) – okno systemowe")
+                        _state.update { it.copy(message = "IPP zawiodło: ${e.message}. Przechodzę do okna systemowego.") }
                     }
                 }
-                val final = result ?: PrintState.FAILED
-                updateJob(job.id) { it.copy(state = final, progress = if (final == PrintState.DONE) 1f else it.progress) }
-                if (final == PrintState.DONE) {
+                if (final == null) {
+                    updateJob(job.id) { it.copy(state = PrintState.DIALOG, progress = 0.3f, note = note) }
+                    final = printViaDialog(job, photo, file)
+                }
+                val fin: PrintState = final
+                updateJob(job.id) { it.copy(state = fin, progress = if (fin == PrintState.DONE) 1f else it.progress, note = note) }
+                if (fin == PrintState.DONE) {
                     setStatus(photo.id) { PhotoStatus.WYDRUKOWANO }
                     addPrinted(job.copies)
-                }
-                file.delete()
+                } else if (fin == PrintState.FAILED) mutateStats { it.onFailed() }
+            } catch (e: CancellationException) {
+                throw e
             } catch (t: Throwable) {
                 updateJob(job.id) { it.copy(state = PrintState.FAILED, note = t.message ?: "Błąd") }
+                mutateStats { it.onFailed() }
+            } finally {
+                file.delete()
             }
         }
+    }
+
+    private fun joinNote(vararg parts: String) = parts.filter { it.isNotBlank() }.joinToString(" • ")
+
+    /** Okno systemowe (PrintManager) – śledzenie PrintJob do 15 min. */
+    private suspend fun printViaDialog(job: PrintJobItem, photo: PhotoItem, file: File): PrintState {
+        val pj = withContext(Dispatchers.Main) { PrintController.print(photo.name, file, job.copies) }
+        var result: PrintState? = null
+        var waited = 0
+        while (result == null && waited < 1800) { // do 15 min
+            delay(500); waited++
+            val i = pj.info ?: continue
+            when {
+                pj.isCompleted -> result = PrintState.DONE
+                pj.isFailed -> result = PrintState.FAILED
+                pj.isCancelled -> result = PrintState.CANCELED
+                pj.isStarted -> updateJob(job.id) { it.copy(state = PrintState.SENDING, progress = maxOf(it.progress, 0.7f)) }
+                pj.isQueued -> updateJob(job.id) { it.copy(state = PrintState.SENDING, progress = maxOf(it.progress, 0.5f)) }
+                pj.isBlocked -> updateJob(job.id) { it.copy(state = PrintState.SENDING, note = "Wstrzymane: " + (i.label ?: "sprawdź drukarkę")) }
+            }
+        }
+        return result ?: PrintState.FAILED
     }
 
     private fun addPrinted(n: Int) {
         val total = (if (prefs.getString("printedDay", "") == today()) prefs.getInt("printed", 0) else 0) + n
         prefs.edit().putString("printedDay", today()).putInt("printed", total).apply()
         _state.update { it.copy(printedToday = total) }
+        mutateStats { it.onPrinted(n, System.currentTimeMillis()) }
+        val before = _state.value.paper
+        setPaper(before.consume(n))
+        _state.value.paper.warningAfter(before)?.let { w -> _state.update { it.copy(message = w) } }
     }
 
     /** Pełna rozdzielczość: przetworzony JPG do Pictures/msphotodesign/<wydarzenie>. */
@@ -409,7 +589,186 @@ class StudioViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    // ───────────── ocena, odrzucanie, tagi, filtry ─────────────
+
+    private fun updatePhoto(id: String, f: (PhotoItem) -> PhotoItem) = _state.update { s ->
+        s.copy(photos = s.photos.map { if (it.id == id) f(it) else it })
+    }
+
+    /** Ponowne dotknięcie tej samej gwiazdki zeruje ocenę. */
+    fun setRating(id: String, rating: Int) = updatePhoto(id) { it.copy(rating = if (it.rating == rating) 0 else rating.coerceIn(0, 5)) }
+
+    fun toggleRejected(id: String) {
+        val rejected = !(_state.value.photos.firstOrNull { it.id == id }?.rejected ?: return)
+        updatePhoto(id) { it.copy(rejected = rejected) }
+        if (rejected) _state.value.queue.filter { it.photoId == id }.forEach { cancelJob(it.id) } // oczekujące zadania nie pójdą do druku
+    }
+
+    fun setTag(id: String, tag: String) = updatePhoto(id) { it.copy(tag = tag.take(40)) }
+    fun setFilter(f: PhotoFilter) = _state.update { it.copy(filter = f) }
+
+    // ───────────── ustawienia, kiosk, ekran ─────────────
+
+    fun showSettings(show: Boolean) = _state.update { it.copy(showSettings = show) }
+
+    private fun updateOps(f: OpsSettings.() -> OpsSettings) {
+        val n = _state.value.ops.f()
+        n.save(prefs)
+        _state.update { it.copy(ops = n) }
+    }
+
+    fun setKeepScreenOn(on: Boolean) = updateOps { copy(keepScreenOn = on) }
+
+    fun setKiosk(on: Boolean) {
+        updateOps { copy(kiosk = on) }
+        if (on) _state.update { it.copy(showSettings = false) }
+    }
+
+    /** Wyjście z trybu kiosk (po przytrzymaniu ikony kłódki): bez PIN-u od razu, z PIN-em po weryfikacji. */
+    fun exitKiosk(pin: String?): Boolean {
+        val o = _state.value.ops
+        if (o.hasPin && !PinLock.verify(pin.orEmpty(), o.pinSalt, o.pinHash)) {
+            _state.update { it.copy(message = "Błędny PIN") }
+            return false
+        }
+        setKiosk(false)
+        return true
+    }
+
+    fun setPin(pin: String) {
+        if (!PinLock.isValid(pin)) { _state.update { it.copy(message = "PIN musi mieć dokładnie 4 cyfry") }; return }
+        val salt = PinLock.newSalt()
+        updateOps { copy(pinSalt = salt, pinHash = PinLock.hash(pin, salt)) }
+        _state.update { it.copy(message = "PIN ustawiony") }
+    }
+
+    fun clearPin() = updateOps { copy(pinSalt = null, pinHash = null) }
+
+    // ───────────── baterie i ostrzeżenia ─────────────
+
+    private fun onTabletBattery(b: BatteryInfo) {
+        _state.update { it.copy(tabletBattery = b) }
+        checkBattery("tablet", "tabletu", b.level, b.charging)
+        pruneDismissed()
+    }
+
+    /** Komunikat (snackbar) tylko przy pogorszeniu poziomu: ≤20% i ≤10%; histereza chroni przed spamem. */
+    private fun checkBattery(source: String, label: String, level: Int?, charging: Boolean) {
+        val prev = batteryTiers[source] ?: BatteryTier.OK
+        val now = BatteryPolicy.settle(prev, level, charging)
+        batteryTiers[source] = now
+        if (BatteryPolicy.shouldNotify(prev, now)) {
+            val text = if (now == BatteryTier.CRITICAL) "Bateria $label $level% – krytycznie niski poziom!" else "Bateria $label $level% – niski poziom"
+            _state.update { it.copy(message = text) }
+        }
+        if (source == "camera") pruneDismissed()
+    }
+
+    fun dismissAlert(key: String) = _state.update { it.copy(dismissedAlerts = it.dismissedAlerts + key) }
+
+    /** Zamknięcie baneru wygasa, gdy problem ustąpi – kolejne wystąpienie znów się pokaże. */
+    private fun pruneDismissed() = _state.update { s ->
+        val active = AlertBuilder.build(s.tabletBattery, s.camera.battery, s.paper).map { it.key }.toSet()
+        s.copy(dismissedAlerts = s.dismissedAlerts.intersect(active))
+    }
+
+    // ───────────── papier i statystyki ─────────────
+
+    private fun setPaper(p: PaperState) {
+        prefs.edit().putInt("paperCapacity", p.capacity).putInt("paperRemaining", p.remaining).apply()
+        _state.update { it.copy(paper = p) }
+        pruneDismissed()
+    }
+
+    fun setPaperCapacity(c: Int) = setPaper(_state.value.paper.withCapacity(c))
+    fun newCassette() { setPaper(_state.value.paper.newCassette()); _state.update { it.copy(message = "Nowa kaseta: ${it.paper.capacity} odbitek") } }
+
+    private fun mutateStats(f: (EventStats) -> EventStats) {
+        val key = eventKey(_state.value.settings)
+        val n = f(statsMap[key] ?: EventStats())
+        statsMap[key] = n
+        _state.update { it.copy(stats = n) }
+    }
+
+    /** Zeruje statystyki bieżącego wydarzenia. */
+    fun resetStats() = mutateStats { EventStats() }
+
+    /** Nowe wydarzenie: ustawia nazwę (osobne statystyki i folder zapisu). */
+    fun startNewEvent(name: String) = applySettings(_state.value.settings.copy(eventName = name.trim()))
+
+    // ───────────── kopia zapasowa ─────────────
+
+    fun setBackupFolder(uri: Uri) {
+        try {
+            getApplication<Application>().contentResolver.takePersistableUriPermission(
+                uri, android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION or android.content.Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+            )
+        } catch (_: Throwable) {
+            _state.update { it.copy(message = "Ten folder nie pozwala na trwały zapis – wybierz inny") }
+            return
+        }
+        updateOps { copy(backupUri = uri.toString()) }
+    }
+
+    fun setAutoBackup(on: Boolean) {
+        if (on && _state.value.ops.backupUri == null) { _state.update { it.copy(message = "Najpierw wybierz folder kopii zapasowej") }; return }
+        updateOps { copy(autoBackup = on) }
+        if (on) backupKick.trySend(Unit)
+    }
+
+    fun backupNow() {
+        if (_state.value.ops.backupUri == null) { _state.update { it.copy(message = "Najpierw wybierz folder kopii zapasowej") }; return }
+        viewModelScope.launch { runBackup() }
+    }
+
+    private suspend fun runBackup() {
+        val uri = _state.value.ops.backupUri?.let(Uri::parse) ?: return
+        backupMutex.withLock {
+            val event = _state.value.settings.eventName.ifBlank { "Event_" + today() }
+            val result = withContext(Dispatchers.IO) { backupMgr.run(uri, event) { st -> _state.update { it.copy(backup = st) } } }
+            _state.update { it.copy(backup = result) }
+        }
+    }
+
+    // ───────────── drukarka IPP ─────────────
+
+    fun setPrintMode(mode: PrintMode) { updateOps { copy(printMode = mode) }; restartPrinterMonitor() }
+    fun setIppAddress(text: String) { updateOps { copy(ippAddress = text) }; restartPrinterMonitor() }
+
+    /** Odświeżanie stanu drukarki co 5 s, gdy aktywny jest tryb IPP z poprawnym adresem. */
+    private fun restartPrinterMonitor() {
+        printerMonitor?.cancel()
+        val o = _state.value.ops
+        val ep = if (o.printMode == PrintMode.IPP) IppEndpoint.parse(o.ippAddress) else null
+        if (ep == null) { _state.update { it.copy(printer = null) }; return }
+        printerMonitor = viewModelScope.launch {
+            while (true) {
+                val snap = ipp.status(ep)
+                _state.update { it.copy(printer = snap) }
+                delay(5000)
+            }
+        }
+    }
+
+    fun discoverPrinters() {
+        discoveryJob?.cancel()
+        discoveryJob = viewModelScope.launch {
+            _state.update { it.copy(discovering = true, discoveredPrinters = emptyList()) }
+            try {
+                withTimeoutOrNull(8000) {
+                    IppDiscovery.discover(getApplication()).collect { p ->
+                        _state.update { s -> if (s.discoveredPrinters.any { it.address == p.address }) s else s.copy(discoveredPrinters = s.discoveredPrinters + p) }
+                    }
+                }
+            } finally {
+                _state.update { it.copy(discovering = false) }
+            }
+        }
+    }
+
     override fun onCleared() {
+        runCatching { flush() }
+        batteryMonitor.stop()
         manager.stop()
         printChannel.close()
     }

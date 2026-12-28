@@ -131,10 +131,13 @@ fun ImportColumn(s: UiState, vm: StudioViewModel, onPhotoOpened: () -> Unit, mod
             }
         }
 
-        if (s.photos.isEmpty()) {
+        FilterBar(s, vm)
+
+        if (s.visiblePhotos.isEmpty()) {
             Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
                 Text(
-                    "Brak zdjęć w kolejce.\nWybierz źródło (np. Demo) lub podłącz aparat.",
+                    if (s.photos.isEmpty()) "Brak zdjęć w kolejce.\nWybierz źródło (np. Demo) lub podłącz aparat."
+                    else "Żadne zdjęcie nie pasuje do filtrów.",
                     color = Studio.TextLo, textAlign = TextAlign.Center, fontSize = 13.sp
                 )
             }
@@ -143,9 +146,12 @@ fun ImportColumn(s: UiState, vm: StudioViewModel, onPhotoOpened: () -> Unit, mod
                 GridCells.Fixed(2), Modifier.weight(1f),
                 horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                items(s.photos, key = { it.id }) { p ->
-                    PhotoThumb(p, p.id == s.selectedId, s.printing?.photoId == p.id) {
-                        vm.select(p.id, goToEdit = true); onPhotoOpened()
+                items(s.visiblePhotos, key = { it.id }) { p ->
+                    Box {
+                        PhotoThumb(p, p.id == s.selectedId, s.printing?.photoId == p.id) {
+                            vm.select(p.id, goToEdit = true); onPhotoOpened()
+                        }
+                        ThumbMetaOverlay(p, vm, Modifier.matchParentSize())
                     }
                 }
             }
@@ -204,6 +210,7 @@ fun EditorColumn(s: UiState, vm: StudioViewModel, modifier: Modifier = Modifier,
                     maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(3f), textAlign = TextAlign.End
                 )
             }
+            PhotoMetaBar(s, vm)
             PreviewArea(s, vm, compare, Modifier.then(if (scrollable) Modifier.fillMaxWidth().height(430.dp) else Modifier.weight(1f).fillMaxWidth()))
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                 OutlinedButton({ vm.rotate90() }, border = BorderStroke(1.dp, Studio.Border), shape = RoundedCornerShape(10.dp),
@@ -468,6 +475,7 @@ fun PrintColumn(s: UiState, vm: StudioViewModel, modifier: Modifier = Modifier, 
         StudioCard(pad = 10.dp) {
             Text("Wydrukowano dziś: ${s.printedToday} odbitek", color = Studio.TextHi, fontWeight = FontWeight.Bold, fontSize = 14.sp, modifier = Modifier.fillMaxWidth(), textAlign = TextAlign.Center)
         }
+        PaperCard(s, vm)
     }
 }
 
@@ -487,6 +495,7 @@ private fun JobRow(j: PrintJobItem, vm: StudioViewModel) {
                 Spacer(Modifier.width(8.dp))
                 Badge(j.state.label.uppercase(), color.copy(alpha = 0.22f), color, border = color)
                 if (j.state == PrintState.QUEUED) Text("✕", color = Studio.TextMid, modifier = Modifier.clickable { vm.cancelJob(j.id) }.padding(start = 10.dp))
+                RetryButton(j, vm)
             }
             LinearProgressIndicator(
                 { if (j.state == PrintState.DONE) 1f else j.progress }, Modifier.fillMaxWidth().height(4.dp).clip(RoundedCornerShape(2.dp)),
