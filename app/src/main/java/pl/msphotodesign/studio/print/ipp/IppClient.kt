@@ -11,7 +11,7 @@ import java.net.Socket
 import java.util.concurrent.atomic.AtomicInteger
 
 /** Błąd transportu lub protokołu IPP przed przyjęciem zadania – bezpieczny do fallbacku na okno systemowe. */
-class IppUnavailable(message: String) : Exception(message)
+class IppUnavailable(message: String, val afterSend: Boolean = false) : Exception(message)
 
 /**
  * Klient IPP po surowym gnieździe HTTP. [socketFactory] i [resolve] pozwalają związać połączenie z siecią
@@ -28,10 +28,12 @@ class IppClient(
     suspend fun execute(ep: IppEndpoint, msg: IppMessage, readTimeoutMs: Int = 15000): IppMessage = coroutineScope {
         val socket = socketFactory()
         val work = async(Dispatchers.IO) {
+            var sent = false // po wysłaniu żądania nie wiemy, czy drukarka przyjęła zadanie
             try {
                 socket.connect(InetSocketAddress(resolve(ep.host), ep.port), connectTimeoutMs)
                 socket.soTimeout = readTimeoutMs
                 IppHttp.writeRequest(socket.getOutputStream(), ep, IppCodec.encode(msg))
+                sent = true
                 val http = IppHttp.readResponse(socket.getInputStream())
                 if (http.status != 200) throw IppUnavailable("Drukarka odpowiedziała HTTP ${http.status}")
                 IppCodec.decode(http.body)
@@ -40,9 +42,9 @@ class IppClient(
             } catch (e: IppUnavailable) {
                 throw e
             } catch (e: IppException) {
-                throw IppUnavailable(e.message ?: "Błąd protokołu IPP")
+                throw IppUnavailable(e.message ?: "Błąd protokołu IPP", afterSend = sent)
             } catch (e: IOException) {
-                throw IppUnavailable("Brak połączenia z drukarką (${e.message ?: e.javaClass.simpleName})")
+                throw IppUnavailable("Brak połączenia z drukarką (${e.message ?: e.javaClass.simpleName})", afterSend = sent)
             } finally {
                 runCatching { socket.close() }
             }

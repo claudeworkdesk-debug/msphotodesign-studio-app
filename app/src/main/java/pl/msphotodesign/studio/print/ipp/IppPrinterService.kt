@@ -65,7 +65,13 @@ class IppPrinterService(private val ctx: Context) {
         val media = IppMedia.choose(info.mediaReady, info.mediaSupported)
         val bytes = withContext(Dispatchers.IO) { jpeg.readBytes() }
         onProgress(0.35f, "Wysyłanie do drukarki (IPP)")
-        val resp = client.execute(endpoint, IppRequests.printJob(client.nextId(), endpoint.uri, jobName, copies, media, bytes), readTimeoutMs = 45000)
+        val resp = try {
+            client.execute(endpoint, IppRequests.printJob(client.nextId(), endpoint.uri, jobName, copies, media, bytes), readTimeoutMs = 45000)
+        } catch (e: IppUnavailable) {
+            // żądanie wyszło, a odpowiedzi brak: drukarka mogła przyjąć zadanie – nie przechodzimy do okna systemowego (podwójny wydruk)
+            if (e.afterSend) throw IppBlocked("Brak potwierdzenia z drukarki (${e.message}) – sprawdź, czy odbitka wychodzi; użyj PONÓW tylko jeśli nie")
+            throw e
+        }
         if (!resp.isSuccess) throw IppUnavailable("Drukarka odrzuciła zadanie (IPP 0x%04X)".format(resp.code))
         val jobId = resp.int("job-id") ?: return IppResult(PrintState.DONE, "Wysłano (drukarka nie zwróciła numeru zadania)")
         return track(client, endpoint, jobId, copies, onProgress)

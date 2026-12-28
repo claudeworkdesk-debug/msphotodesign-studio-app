@@ -13,13 +13,13 @@ import pl.msphotodesign.studio.data.LookParams
 object LightroomPreset {
 
     private val attr = Regex("""crs:(\w+)\s*=\s*"([^"]*)"""")
-    private val elem = Regex("""<crs:(\w+)>\s*([^<\s][^<]*?)\s*</crs:\1>""")
+    private val elem = Regex("""<crs:(\w+)>([^<]*)</crs:\1>""") // bez zagnieżdżonych kwantyfikatorów (liniowy czas)
     private val lua = Regex("""(?m)^\s*(\w+)\s*=\s*(-?[\d.]+|true|false|"[^"]*")\s*,?\s*$""")
 
     fun parse(text: String, id: String, fallbackName: String): LookParams? {
         val v = HashMap<String, String>()
         attr.findAll(text).forEach { v[it.groupValues[1]] = it.groupValues[2] }
-        elem.findAll(text).forEach { v.putIfAbsent(it.groupValues[1], it.groupValues[2]) }
+        elem.findAll(text).forEach { m -> m.groupValues[2].trim().takeIf { it.isNotEmpty() }?.let { v.putIfAbsent(m.groupValues[1], it) } }
         lua.findAll(text).forEach { v.putIfAbsent(it.groupValues[1], it.groupValues[2].trim('"')) }
 
         fun f(vararg keys: String): Float? =

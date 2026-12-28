@@ -75,4 +75,12 @@ class LightroomPresetTest {
         for (i in 1 until lut.size) assertTrue("monotonic at $i", lut[i] >= lut[i - 1] - 1e-5f)
         assertNotNull(lut)
     }
+
+    @Test(timeout = 5000) fun parsesElementsAndSurvivesHugeWhitespaceRun() {
+        val ok = LightroomPreset.parse("<crs:Contrast2012>  +25 </crs:Contrast2012>", "id", "x")
+        assertEquals(0.25f, ok!!.contrast, 1e-4f)
+        // dawniej zagnieżdżone kwantyfikatory dawały czas kwadratowy dla długiego ciągu białych znaków bez znacznika zamykającego
+        val evil = "<crs:A>x" + " ".repeat(300_000)
+        assertNull(LightroomPreset.parse(evil, "id", "x"))
+    }
 }

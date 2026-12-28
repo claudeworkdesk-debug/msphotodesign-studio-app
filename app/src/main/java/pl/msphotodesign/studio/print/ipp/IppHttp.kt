@@ -76,7 +76,10 @@ object IppHttp {
         }
     }
 
+    private const val MAX_BODY = 8 * 1024 * 1024
+
     private fun readFully(i: InputStream, n: Int): ByteArray {
+        if (n < 0 || n > MAX_BODY) throw IppException("Nieprawidłowy rozmiar odpowiedzi drukarki")
         val out = ByteArray(n)
         var off = 0
         while (off < n) {
