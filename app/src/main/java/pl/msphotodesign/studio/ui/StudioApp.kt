@@ -130,14 +130,18 @@ private fun Header(s: UiState, vm: StudioViewModel, tablet: Boolean) {
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.weight(1.4f)) {
                 cam(Modifier); prn(Modifier)
             }
-            Box(Modifier.weight(0.2f), contentAlignment = Alignment.CenterEnd) { SettingsButton(s, vm) }
+            Row(Modifier.weight(0.8f), horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.End), verticalAlignment = Alignment.CenterVertically) {
+                if (!s.ops.kiosk) ModeToggle(s.advanced, vm::setAdvanced)
+                if (s.advanced || s.ops.kiosk) SettingsButton(s, vm)
+            }
         }
     } else {
         Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 BrandLogo(Modifier.weight(1f), compact = true)
-                SettingsButton(s, vm)
+                if (s.advanced || s.ops.kiosk) SettingsButton(s, vm)
             }
+            if (!s.ops.kiosk) ModeToggle(s.advanced, vm::setAdvanced, Modifier.fillMaxWidth())
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 cam(Modifier.weight(1f)); prn(Modifier.weight(1f))
             }

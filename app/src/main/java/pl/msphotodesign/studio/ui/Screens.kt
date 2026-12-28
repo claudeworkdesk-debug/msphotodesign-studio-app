@@ -128,13 +128,14 @@ fun ImportColumn(s: UiState, vm: StudioViewModel, onPhotoOpened: () -> Unit, mod
                     Text("ZMIEŃ", color = Studio.Green, fontSize = 11.sp, fontWeight = FontWeight.Bold)
                 }
                 Text(s.camera.label, color = Studio.TextLo, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                QueueExtras(s, vm)
+                if (s.advanced) QueueExtras(s, vm)
             }
         }
 
-        FilterBar(s, vm)
+        if (s.advanced) FilterBar(s, vm)
+        val shown = if (s.advanced) s.visiblePhotos else s.photos
 
-        if (s.visiblePhotos.isEmpty()) {
+        if (shown.isEmpty()) {
             Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
                 Text(
                     if (s.photos.isEmpty()) "Brak zdjęć w kolejce.\nWybierz źródło (np. Demo) lub podłącz aparat."
@@ -147,16 +148,16 @@ fun ImportColumn(s: UiState, vm: StudioViewModel, onPhotoOpened: () -> Unit, mod
                 GridCells.Fixed(2), Modifier.weight(1f),
                 horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                items(s.visiblePhotos, key = { it.id }) { p ->
+                items(shown, key = { it.id }) { p ->
                     Box {
                         PhotoThumb(
                             p, p.id == s.selectedId, s.printing?.photoId == p.id,
                             onClick = { if (s.selecting) vm.toggleChecked(p.id) else { vm.select(p.id, goToEdit = true); onPhotoOpened() } },
-                            look = if (s.thumbStyled) ThumbLook(s.styleFor(p.id), s.geometries[p.id] ?: Geometry()) else null,
+                            look = if (s.advanced && s.thumbStyled) ThumbLook(s.styleFor(p.id), s.geometries[p.id] ?: Geometry()) else null,
                             checked = if (s.selecting) p.id in s.checked else null,
-                            onLongClick = { vm.startSelecting(p.id) }
+                            onLongClick = { if (s.advanced) vm.startSelecting(p.id) }
                         )
-                        ThumbMetaOverlay(p, vm, Modifier.matchParentSize())
+                        if (s.advanced) ThumbMetaOverlay(p, vm, Modifier.matchParentSize())
                     }
                 }
             }
@@ -215,7 +216,7 @@ fun EditorColumn(s: UiState, vm: StudioViewModel, modifier: Modifier = Modifier,
                     maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(3f), textAlign = TextAlign.End
                 )
             }
-            PhotoMetaBar(s, vm)
+            if (s.advanced) PhotoMetaBar(s, vm)
             PreviewArea(s, vm, compare, Modifier.then(if (scrollable) Modifier.fillMaxWidth().height(430.dp) else Modifier.weight(1f).fillMaxWidth()))
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                 OutlinedButton({ vm.rotate90() }, border = BorderStroke(1.dp, Studio.Border), shape = RoundedCornerShape(10.dp),
@@ -245,8 +246,10 @@ fun EditorColumn(s: UiState, vm: StudioViewModel, modifier: Modifier = Modifier,
                 if (scrollable) Modifier else Modifier.heightIn(max = 360.dp).verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                StylePanel(s, vm)
-                EditorExtras(s, vm)
+                if (s.advanced) {
+                    StylePanel(s, vm)
+                    EditorExtras(s, vm)
+                } else SimpleStylePanel(s, vm)
             }
         }
     }
@@ -434,14 +437,15 @@ fun PrintColumn(s: UiState, vm: StudioViewModel, modifier: Modifier = Modifier, 
                     Text("${s.copies}", color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center, modifier = Modifier.width(48.dp))
                     IconButton({ vm.setCopies(s.copies + 1) }, Modifier.size(36.dp).background(Studio.Bg, RoundedCornerShape(8.dp))) { Icon(Icons.Filled.Add, "Więcej", tint = Color.White) }
                 }
-                Row(verticalAlignment = Alignment.CenterVertically) {
+                if (!s.advanced && s.autoPrint) Text("Auto-wydruk jest włączony (zmiana w trybie zaawansowanym)", color = Studio.Orange, fontSize = 11.sp)
+                if (s.advanced) Row(verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
                         Text("Auto-wydruk po imporcie", color = Studio.TextHi, fontSize = 13.sp)
                         Text("nakłada wybrany styl B&W i wysyła nowe zdjęcia do druku", color = Studio.TextLo, fontSize = 10.sp)
                     }
                     Switch(s.autoPrint, { vm.setAutoPrint(it) }, colors = SwitchDefaults.colors(checkedTrackColor = Studio.GreenDark, checkedThumbColor = Color.White))
                 }
-                Row(Modifier.fillMaxWidth().clickable { vm.setSignature(!s.signature) }, verticalAlignment = Alignment.CenterVertically) {
+                if (s.advanced) Row(Modifier.fillMaxWidth().clickable { vm.setSignature(!s.signature) }, verticalAlignment = Alignment.CenterVertically) {
                     Checkbox(s.signature, { vm.setSignature(it) }, colors = CheckboxDefaults.colors(checkedColor = Studio.Green, checkmarkColor = Color.Black))
                     Text("Dodaj podpis msphotodesign.pl", color = Studio.TextHi, fontSize = 13.sp)
                 }
@@ -453,7 +457,7 @@ fun PrintColumn(s: UiState, vm: StudioViewModel, modifier: Modifier = Modifier, 
                     Icon(Icons.Filled.Print, null); Spacer(Modifier.width(10.dp))
                     Text("DRUKUJ TERAZ (10x15 cm)", fontWeight = FontWeight.ExtraBold, fontSize = 15.sp)
                 }
-                OutlinedButton(
+                if (s.advanced) OutlinedButton(
                     { vm.printSelected(true) }, Modifier.fillMaxWidth().height(46.dp), enabled = s.selected != null,
                     shape = RoundedCornerShape(12.dp), border = BorderStroke(1.dp, Studio.TextMid),
                     colors = ButtonDefaults.outlinedButtonColors(contentColor = Color.White)
@@ -461,7 +465,7 @@ fun PrintColumn(s: UiState, vm: StudioViewModel, modifier: Modifier = Modifier, 
                     Icon(Icons.Filled.Save, null, Modifier.size(18.dp)); Spacer(Modifier.width(8.dp))
                     Text("Drukuj + Zapisz na dysku", fontWeight = FontWeight.SemiBold)
                 }
-                OutlinedButton(
+                if (s.advanced) OutlinedButton(
                     { vm.exportSelected() }, Modifier.fillMaxWidth().height(46.dp), enabled = s.selected != null && !s.exporting,
                     shape = RoundedCornerShape(12.dp), border = BorderStroke(1.dp, Studio.Border),
                     colors = ButtonDefaults.outlinedButtonColors(contentColor = Color.White)

@@ -60,6 +60,15 @@ Motyw: ciemne studio (`#121212`, karty `#1E1E1E`, akcenty `#2E7D32` / `#4CAF50`,
 - **Druk IPP (eksperymentalny):** `print/ipp/` – klient IPP/1.1 na surowym gnieździe HTTP związanym z Wi-Fi, wykrywanie mDNS
   (`_ipp._tcp`), stan drukarki w pigułce, fallback do okna systemowego. Nie był testowany z fizyczną drukarką.
 
+## Tryb PROSTY / ZAAWANSOWANY
+
+Przełącznik w nagłówku (zapamiętywany; w trybie kiosk ukryty, żeby gość go nie zmieniał). Tryb tylko ukrywa elementy – niczego nie kasuje.
+
+- **Prosta:** kolejka z aparatu (auto-import, import ręczny, wybór źródła), wybór stylu jednym kliknięciem (bez suwaków),
+  obrót, biała ramka, podgląd przed/po, `DRUKUJ TERAZ`, liczba kopii, kolejka druku, licznik odbitek i kasety.
+- **Zaawansowana:** dodatkowo suwaki, presety Lightroom i własne, retusz i prostowanie, kopiowanie ustawień i edycja zbiorcza,
+  miniatury ze stylem, oceny/tagi/filtry, auto-wydruk, podpis, eksport JPG, ustawienia (kiosk, IPP, statystyki, kopia zapasowa).
+
 ## Architektura
 
 | Warstwa | Zawartość |

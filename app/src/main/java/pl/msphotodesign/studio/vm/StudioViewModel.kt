@@ -96,6 +96,8 @@ data class UiState(
     val step: Int = 0,
     val showSourceDialog: Boolean = false,
     val showSettings: Boolean = false,
+    /** Tryb interfejsu: false = prosty (obsługa stanowiska), true = zaawansowany (pełne narzędzia). */
+    val advanced: Boolean = false,
     val ops: OpsSettings = OpsSettings(),
     val filter: PhotoFilter = PhotoFilter(),
     val stats: EventStats = EventStats(),
@@ -200,6 +202,7 @@ class StudioViewModel(app: Application) : AndroidViewModel(app) {
             selectedId = photos.firstOrNull()?.id,
             autoImport = prefs.getBoolean("autoImport", true),
             autoPrint = false,
+            advanced = prefs.getBoolean("advancedMode", false),
             frame = prefs.getBoolean("frame", true),
             signature = prefs.getBoolean("signature", true),
             copies = prefs.getInt("copies", 1).coerceIn(1, 20),
@@ -372,6 +375,12 @@ class StudioViewModel(app: Application) : AndroidViewModel(app) {
         it.copy(checked = c)
     }
     fun checkAll() = _state.update { s -> s.copy(checked = s.photos.map { it.id }.toSet()) }
+    /** Przełącza tryb Prosta / Zaawansowana (zapamiętywany). Ukrywa, ale niczego nie kasuje. */
+    fun setAdvanced(on: Boolean) {
+        prefs.edit().putBoolean("advancedMode", on).apply()
+        _state.update { it.copy(advanced = on, selecting = if (on) it.selecting else false, checked = if (on) it.checked else emptySet()) }
+    }
+
     fun cancelSelecting() = _state.update { it.copy(selecting = false, checked = emptySet()) }
 
     /** Styl zaznaczonego (źródłowego) zdjęcia dla wszystkich zaznaczonych miniatur. */

@@ -168,3 +168,23 @@ fun Badge(text: String, bg: Color, fg: Color = Color.White, border: Color? = nul
         color = fg, fontSize = 9.5.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.8.sp, maxLines = 1
     )
 }
+
+/** Przełącznik trybu interfejsu: PROSTA | ZAAWANSOWANA. */
+@Composable
+fun ModeToggle(advanced: Boolean, onChange: (Boolean) -> Unit, modifier: Modifier = Modifier) {
+    Row(
+        modifier.clip(RoundedCornerShape(50)).background(Studio.Card).border(1.dp, Studio.Border, RoundedCornerShape(50)).padding(3.dp)
+    ) {
+        listOf(false to "PROSTA", true to "ZAAWANSOWANA").forEach { (adv, label) ->
+            val on = advanced == adv
+            Text(
+                label,
+                Modifier.weight(1f).clip(RoundedCornerShape(50))
+                    .background(if (on) Studio.GreenDark else Color.Transparent)
+                    .clickable { onChange(adv) }.padding(horizontal = 12.dp, vertical = 7.dp),
+                color = if (on) Color.White else Studio.TextMid, fontWeight = FontWeight.Bold, fontSize = 11.sp,
+                letterSpacing = 0.8.sp, maxLines = 1, textAlign = androidx.compose.ui.text.style.TextAlign.Center
+            )
+        }
+    }
+}
