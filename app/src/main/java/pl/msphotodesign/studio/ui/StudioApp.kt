@@ -41,7 +41,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import pl.msphotodesign.studio.data.PrintState
+import pl.msphotodesign.studio.ops.PrintMode
 import pl.msphotodesign.studio.vm.StudioViewModel
 import pl.msphotodesign.studio.vm.UiState
 
@@ -54,6 +54,7 @@ fun StudioApp(vm: StudioViewModel, windowSize: WindowSizeClass) {
         s.message?.let { snack.showSnackbar(it); vm.consumeMessage() }
     }
     if (s.showSourceDialog) SourceDialog(s, vm)
+    if (s.showSettings) SettingsSheet(s, vm)
 
     Scaffold(
         containerColor = Studio.Bg,
@@ -62,6 +63,7 @@ fun StudioApp(vm: StudioViewModel, windowSize: WindowSizeClass) {
     ) { pad ->
         Column(Modifier.padding(pad).fillMaxSize().statusBarsPadding()) {
             Header(s, vm, tablet)
+            AlertBanners(s, vm)
             if (tablet) {
                 WorkflowBar(s.step, vm::setStep)
                 Row(Modifier.weight(1f).fillMaxWidth().padding(12.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -112,16 +114,10 @@ private fun Header(s: UiState, vm: StudioViewModel, tablet: Boolean) {
         StatusPill("APARAT", "Canon EOS R6 Mark III", camDetail, camDot, m) { vm.showSourceDialog(true) }
     }
 
-    val active = s.queue.firstOrNull { it.state == PrintState.SENDING || it.state == PrintState.DIALOG || it.state == PrintState.PREPARING }
-    val failed = s.queue.firstOrNull()?.state == PrintState.FAILED
-    val (pDot, pText) = when {
-        failed -> Studio.Red to "Błąd ostatniego wydruku"
-        active != null -> Studio.Orange to "Drukowanie • ${active.photoName}"
-        else -> Studio.Green to "Gotowa • papier 10x15 cm"
-    }
+    val (pDot, pText) = printerPill(s)
     val prn: @Composable (Modifier) -> Unit = { m ->
         StatusPill("DRUKARKA", "Canon SELPHY CP1500", pText, pDot, m) {
-            runCatching { ctx.startActivity(Intent(Settings.ACTION_PRINT_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
+            if (s.ops.printMode == PrintMode.IPP) vm.showSettings(true) else runCatching { ctx.startActivity(Intent(Settings.ACTION_PRINT_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
         }
     }
 
@@ -134,11 +130,14 @@ private fun Header(s: UiState, vm: StudioViewModel, tablet: Boolean) {
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.weight(1.4f)) {
                 cam(Modifier); prn(Modifier)
             }
-            Box(Modifier.weight(0.2f))
+            Box(Modifier.weight(0.2f), contentAlignment = Alignment.CenterEnd) { SettingsButton(s, vm) }
         }
     } else {
         Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            BrandLogo(compact = true)
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                BrandLogo(Modifier.weight(1f), compact = true)
+                SettingsButton(s, vm)
+            }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 cam(Modifier.weight(1f)); prn(Modifier.weight(1f))
             }

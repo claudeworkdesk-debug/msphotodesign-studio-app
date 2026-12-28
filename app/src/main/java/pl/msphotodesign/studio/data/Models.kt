@@ -30,7 +30,11 @@ data class PhotoItem(
     val status: PhotoStatus,
     val exif: ExifInfo,
     val addedAt: Long,
-    val isRaw: Boolean = false
+    val isRaw: Boolean = false,
+    /** Ocena 0 (brak) .. 5 gwiazdek, flaga odrzucenia i tag tekstowy (np. "Panna Młoda"). */
+    val rating: Int = 0,
+    val rejected: Boolean = false,
+    val tag: String = ""
 )
 
 /** Look zaimportowany z presetu Lightroom (.xmp / .lrtemplate). Wartości znormalizowane. */
@@ -138,6 +142,7 @@ enum class PrintState(val label: String) {
     PREPARING("Przygotowanie"),
     DIALOG("Okno wydruku"),
     SENDING("Drukowanie"),
+    INTERRUPTED("Przerwano – ponów"),
     DONE("Zakończono"),
     FAILED("Błąd"),
     CANCELED("Anulowano")
