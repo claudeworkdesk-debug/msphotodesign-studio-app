@@ -3,6 +3,7 @@ package pl.msphotodesign.studio.importer
 import android.content.Context
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import pl.msphotodesign.studio.data.ImportSettings
@@ -51,7 +52,7 @@ class ImportManager(
             return
         }
         val c = ctx(s.source)
-        job = scope.launch {
+        job = scope.launch(Dispatchers.Default) {
             try { src.run(c) } catch (_: CancellationException) {} catch (_: Throwable) {
                 onState(SourceState(false, false, "${s.source.short} • błąd źródła"))
             }
@@ -64,7 +65,7 @@ class ImportManager(
         val old = job
         old?.cancel()
         val c = ctx(settings.source)
-        job = scope.launch {
+        job = scope.launch(Dispatchers.Default) {
             try {
                 old?.join()
                 src.scanOnce(c)

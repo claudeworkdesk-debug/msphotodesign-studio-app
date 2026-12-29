@@ -4,7 +4,9 @@ import android.content.Context
 import android.net.Uri
 import android.provider.DocumentsContract
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.currentCoroutineContext
 import pl.msphotodesign.studio.data.SourceState
@@ -76,19 +78,14 @@ class DemoSource : ImportSource {
 
 /**
  * Obserwuje folder wskazany przez Storage Access Framework (np. folder synchronizowany przez
- * Canon Camera Connect lub katalog DCIM na karcie w czytniku OTG).
- * Nowy plik jest importowany dopiero, gdy jego rozmiar przestanie rosnąć (kończy się zapis/synchronizacja).
- * Gdy obok RAW leży JPG o tej samej nazwie, importowany jest JPG.
+ * Canon Camera Connect lub katalog DCIM na karcie w czytniku OTG). Cała praca na wątku IO.
+ * Logika (stan wyjściowy, stabilność pliku, ponawianie) jest w [FolderWatchLogic].
  */
 class FolderSource(private val tree: Uri) : ImportSource {
 
-    private data class Entry(val docId: String, val name: String, val size: Long, val modified: Long) {
-        val key get() = "folder:$docId:$size:$modified"
-        val base get() = name.substringBeforeLast('.').lowercase()
-        val ext get() = name.substringAfterLast('.', "").lowercase()
-    }
+    private class FolderUnavailable(msg: String) : Exception(msg)
 
-    private fun list(ctx: Context, parentDocId: String, depth: Int, out: MutableList<Entry>) {
+    private fun list(ctx: Context, parentDocId: String, depth: Int, out: MutableList<FolderEntry>) {
         val children = DocumentsContract.buildChildDocumentsUriUsingTree(tree, parentDocId)
         val cols = arrayOf(
             DocumentsContract.Document.COLUMN_DOCUMENT_ID,
@@ -97,7 +94,9 @@ class FolderSource(private val tree: Uri) : ImportSource {
             DocumentsContract.Document.COLUMN_LAST_MODIFIED,
             DocumentsContract.Document.COLUMN_MIME_TYPE
         )
-        ctx.contentResolver.query(children, cols, null, null, null)?.use { c ->
+        val cursor = ctx.contentResolver.query(children, cols, null, null, null)
+            ?: throw FolderUnavailable("brak dostępu do folderu")
+        cursor.use { c ->
             while (c.moveToNext()) {
                 val id = c.getString(0)
                 val name = c.getString(1) ?: continue
@@ -105,81 +104,92 @@ class FolderSource(private val tree: Uri) : ImportSource {
                 if (c.getString(4) == DocumentsContract.Document.MIME_TYPE_DIR) {
                     if (depth < 3) list(ctx, id, depth + 1, out)
                 } else if (name.substringAfterLast('.', "").lowercase() in ImageIO.IMAGE_EXT) {
-                    out += Entry(id, name, c.getLong(2), c.getLong(3))
+                    out += FolderEntry(id, name, if (c.isNull(2)) 0L else c.getLong(2), if (c.isNull(3)) 0L else c.getLong(3))
                 }
             }
         }
     }
 
-    private fun snapshot(ctx: Context): List<Entry> {
-        val root = DocumentsContract.getTreeDocumentId(tree)
-        val all = mutableListOf<Entry>()
-        list(ctx, root, 0, all)
-        val jpgBases = all.filter { it.ext in setOf("jpg", "jpeg") }.map { it.base }.toSet()
-        return all.filterNot { it.ext in ImageIO.RAW_EXT && it.base in jpgBases }
+    private fun snapshot(ctx: Context): List<FolderEntry> {
+        val all = mutableListOf<FolderEntry>()
+        list(ctx, DocumentsContract.getTreeDocumentId(tree), 0, all)
+        return FolderWatchLogic.preferJpg(all)
     }
 
-    private fun copy(ctx: SourceContext, e: Entry): File? {
+    /** Kopiuje plik do kolejki; zwraca null, gdy się nie udało (puste dane = niepełny plik). */
+    private fun copy(ctx: SourceContext, e: FolderEntry): File? {
+        val target = ctx.targetFile(e.name)
         return try {
             val uri = DocumentsContract.buildDocumentUriUsingTree(tree, e.docId)
-            val target = ctx.targetFile(e.name)
-            val ok = ctx.app.contentResolver.openInputStream(uri)?.use { input ->
+            ctx.app.contentResolver.openInputStream(uri)?.use { input ->
                 target.outputStream().use { input.copyTo(it) }
-                true
-            } ?: false
-            if (ok) target else null
+            }
+            if (target.length() > 0) target else { target.delete(); null }
         } catch (t: CancellationException) {
-            throw t
+            target.delete(); throw t
         } catch (_: Throwable) {
-            null
+            target.delete(); null
         }
     }
 
-    private suspend fun import(ctx: SourceContext, e: Entry) {
+    /** @return true, gdy plik trafił do kolejki. Oznaczany jako zaimportowany dopiero po sukcesie. */
+    private suspend fun import(ctx: SourceContext, e: FolderEntry): Boolean {
+        val f = withContext(Dispatchers.IO) { copy(ctx, e) } ?: return false
         ctx.markSeen(e.key)
-        copy(ctx, e)?.let { ctx.emit(it) }
+        ctx.emit(f)
+        return true
+    }
+
+    private fun problem(t: Throwable) = when (t) {
+        is SecurityException -> "brak uprawnień – wybierz folder ponownie"
+        is FolderUnavailable -> t.message ?: "folder niedostępny"
+        else -> "błąd odczytu folderu (${t.javaClass.simpleName})"
     }
 
     override suspend fun run(ctx: SourceContext) {
-        ctx.report(SourceState(false, true, "Skanowanie folderu…"))
-        val pending = HashMap<String, Long>() // key -> rozmiar z poprzedniego skanu
-        var first = true
+        ctx.report(SourceState(false, true, "Folder • skanowanie…"))
+        val logic = FolderWatchLogic()
         while (currentCoroutineContext().isActive) {
             try {
-                val snap = snapshot(ctx.app)
-                if (first) { // zdjęcia już obecne w folderze to "stan wyjściowy"
-                    snap.forEach { ctx.markSeen(it.key) }
-                    first = false
+                val snap = withContext(Dispatchers.IO) { snapshot(ctx.app) }
+                val first = !logic.hasBaseline
+                var imported = 0
+                for (e in logic.poll(snap) { ctx.isSeen(it) }) {
+                    if (import(ctx, e)) imported++ else logic.failed(e)
                 }
-                for (e in snap.sortedBy { it.modified }) {
-                    if (ctx.isSeen(e.key)) continue
-                    val prev = pending[e.key]
-                    if (prev != null && prev == e.size && e.size > 0) {
-                        pending.remove(e.key)
-                        import(ctx, e)
-                    } else pending[e.key] = e.size
-                }
-                ctx.report(SourceState(true, false, "Folder • obserwacja"))
+                ctx.report(
+                    SourceState(
+                        true, false,
+                        if (first) "Folder • ${snap.size} plików w folderze, czekam na nowe"
+                        else "Folder • obserwacja (${snap.size} plików)" + if (imported > 0) " • +$imported" else ""
+                    )
+                )
             } catch (t: CancellationException) {
                 throw t
-            } catch (_: Throwable) {
-                ctx.report(SourceState(false, false, "Folder niedostępny"))
+            } catch (t: Throwable) {
+                ctx.report(SourceState(false, false, "Folder • ${problem(t)}"))
             }
             delay(2000)
         }
     }
 
     override suspend fun scanOnce(ctx: SourceContext) {
-        ctx.report(SourceState(false, true, "Import z folderu…"))
+        ctx.report(SourceState(false, true, "Folder • import ręczny…"))
         try {
-            snapshot(ctx.app).filterNot { ctx.isSeen(it.key) }
-                .sortedByDescending { it.modified }.take(MANUAL_LIMIT).reversed()
-                .forEach { import(ctx, it) }
-            ctx.report(SourceState(true, false, "Folder • import ręczny"))
+            val snap = withContext(Dispatchers.IO) { snapshot(ctx.app) }
+            var imported = 0
+            for (e in FolderWatchLogic.manual(snap, { ctx.isSeen(it) }, MANUAL_LIMIT)) if (import(ctx, e)) imported++
+            ctx.report(
+                SourceState(
+                    true, false,
+                    if (imported > 0) "Folder • zaimportowano $imported (w folderze: ${snap.size})"
+                    else "Folder • brak nowych zdjęć (w folderze: ${snap.size})"
+                )
+            )
         } catch (t: CancellationException) {
             throw t
-        } catch (_: Throwable) {
-            ctx.report(SourceState(false, false, "Folder niedostępny"))
+        } catch (t: Throwable) {
+            ctx.report(SourceState(false, false, "Folder • ${problem(t)}"))
         }
     }
 }

@@ -165,7 +165,7 @@ class StudioViewModel(app: Application) : AndroidViewModel(app) {
     private val backupMgr = BackupManager(app, importDir)
     private val backupMutex = Mutex()
     private val backupKick = Channel<Unit>(Channel.CONFLATED)
-    private val batteryTiers = HashMap<String, BatteryTier>()
+    private val batteryTiers = java.util.concurrent.ConcurrentHashMap<String, BatteryTier>()
     private val batteryMonitor = BatteryMonitor(app) { b -> onTabletBattery(b) }
     private var printerMonitor: Job? = null
     private var discoveryJob: Job? = null
