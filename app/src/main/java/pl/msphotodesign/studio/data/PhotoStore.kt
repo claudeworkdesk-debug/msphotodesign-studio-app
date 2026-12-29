@@ -10,7 +10,8 @@ data class PhotoMeta(
     val status: PhotoStatus = PhotoStatus.OCZEKUJE,
     val rating: Int = 0,
     val rejected: Boolean = false,
-    val tag: String = ""
+    val tag: String = "",
+    val marked: Boolean = false
 )
 
 /** Migawka stanu zapisywana na dysku. Pola opcjonalne – brak w pliku = wartość domyślna. */
@@ -36,7 +37,7 @@ object StateJson {
         put("version", VERSION)
         put("photos", JSONObject().also { o ->
             s.photoMeta.forEach { (id, m) ->
-                o.put(id, JSONObject().put("status", m.status.name).put("rating", m.rating).put("rejected", m.rejected).put("tag", m.tag))
+                o.put(id, JSONObject().put("status", m.status.name).put("rating", m.rating).put("rejected", m.rejected).put("tag", m.tag).put("marked", m.marked))
             }
         })
         s.style?.let { put("style", styleToJson(it)) }
@@ -59,7 +60,8 @@ object StateJson {
                     status = enumOr(v.optString("status"), PhotoStatus.OCZEKUJE),
                     rating = v.optInt("rating", 0).coerceIn(0, 5),
                     rejected = v.optBoolean("rejected", false),
-                    tag = v.optString("tag", "")
+                    tag = v.optString("tag", ""),
+                    marked = v.optBoolean("marked", false)
                 )
             },
             style = o.optJSONObject("style")?.let(::styleFromJson),

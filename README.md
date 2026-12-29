@@ -60,6 +60,14 @@ Motyw: ciemne studio (`#121212`, karty `#1E1E1E`, akcenty `#2E7D32` / `#4CAF50`,
 - **Druk IPP (eksperymentalny):** `print/ipp/` – klient IPP/1.1 na surowym gnieździe HTTP związanym z Wi-Fi, wykrywanie mDNS
   (`_ipp._tcp`), stan drukarki w pigułce, fallback do okna systemowego. Nie był testowany z fizyczną drukarką.
 
+## Lista zdjęć „do pracy”
+
+- W kolejce z aparatu zaznaczasz zdjęcia **kółkiem w prawym górnym rogu miniatury** (pasek nad siatką: *Zaznacz wszystkie* / *Wyczyść*).
+  Zaznaczenie jest zapamiętywane. Gdy nic nie jest zaznaczone, pracujesz na wszystkich zdjęciach.
+- W edycji przyciski **Poprzednie / Następne** przechodzą po zaznaczonych zdjęciach (pozycja „3 / 8”); to samo kółko zaznacza bieżące zdjęcie.
+- W wydruku przycisk **DRUKUJ ZAZNACZONE (N)** wysyła do druku wszystkie zaznaczone (chronologicznie, pomija już wydrukowane).
+- Na telefonie podgląd ma ok. 40% wysokości ekranu, a kadr przesuwasz **przytrzymaniem i przeciągnięciem** – zwykłe przeciągnięcie przewija stronę.
+
 ## Tryb PROSTY / ZAAWANSOWANY
 
 Przełącznik w nagłówku (zapamiętywany; w trybie kiosk ukryty, żeby gość go nie zmieniał). Tryb tylko ukrywa elementy – niczego nie kasuje.

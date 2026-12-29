@@ -13,7 +13,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
-import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -39,6 +39,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Remove
@@ -133,7 +134,8 @@ fun ImportColumn(s: UiState, vm: StudioViewModel, onPhotoOpened: () -> Unit, mod
         }
 
         if (s.advanced) FilterBar(s, vm)
-        val shown = if (s.advanced) s.visiblePhotos else s.photos
+        val shown = s.shownPhotos
+        if (shown.isNotEmpty()) WorkListBar(s, vm)
 
         if (shown.isEmpty()) {
             Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
@@ -155,7 +157,8 @@ fun ImportColumn(s: UiState, vm: StudioViewModel, onPhotoOpened: () -> Unit, mod
                             onClick = { if (s.selecting) vm.toggleChecked(p.id) else { vm.select(p.id, goToEdit = true); onPhotoOpened() } },
                             look = if (s.advanced && s.thumbStyled) ThumbLook(s.styleFor(p.id), s.geometries[p.id] ?: Geometry()) else null,
                             checked = if (s.selecting) p.id in s.checked else null,
-                            onLongClick = { if (s.advanced) vm.startSelecting(p.id) }
+                            onLongClick = { if (s.advanced) vm.startSelecting(p.id) },
+                            marked = p.marked, onToggleMark = { vm.toggleMarked(p.id) }
                         )
                         if (s.advanced && !s.selecting) ThumbMetaOverlay(p, vm, Modifier.matchParentSize())
                     }
@@ -179,7 +182,8 @@ fun ImportColumn(s: UiState, vm: StudioViewModel, onPhotoOpened: () -> Unit, mod
 @Composable
 fun PhotoThumb(
     p: PhotoItem, selected: Boolean, printingNow: Boolean, onClick: () -> Unit,
-    look: ThumbLook? = null, checked: Boolean? = null, onLongClick: (() -> Unit)? = null
+    look: ThumbLook? = null, checked: Boolean? = null, onLongClick: (() -> Unit)? = null,
+    marked: Boolean = false, onToggleMark: (() -> Unit)? = null
 ) {
     val now = selected || printingNow
     Box(
@@ -189,6 +193,7 @@ fun PhotoThumb(
     ) {
         PhotoThumbImage(p, look)
         if (checked != null) SelectionMark(checked, Modifier.align(Alignment.TopEnd).padding(6.dp))
+        else if (onToggleMark != null) MarkBox(marked, onToggleMark, Modifier.align(Alignment.TopEnd))
         if (p.isRaw) Text("RAW", Modifier.align(Alignment.Center), color = Studio.TextLo, fontWeight = FontWeight.Bold)
         Box(Modifier.padding(6.dp).align(Alignment.TopStart)) {
             when {
@@ -216,8 +221,9 @@ fun EditorColumn(s: UiState, vm: StudioViewModel, modifier: Modifier = Modifier,
                     maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(3f), textAlign = TextAlign.End
                 )
             }
+            PhotoNavBar(s, vm)
             if (s.advanced) PhotoMetaBar(s, vm)
-            PreviewArea(s, vm, compare, Modifier.then(if (scrollable) Modifier.fillMaxWidth().height(430.dp) else Modifier.weight(1.4f).fillMaxWidth()))
+            PreviewArea(s, vm, compare, Modifier.then(if (scrollable) Modifier.fillMaxWidth().height((LocalConfiguration.current.screenHeightDp * 0.40f).coerceIn(220f, 380f).dp) else Modifier.weight(1.4f).fillMaxWidth()))
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                 OutlinedButton({ vm.rotate90() }, border = BorderStroke(1.dp, Studio.Border), shape = RoundedCornerShape(10.dp),
                     colors = ButtonDefaults.outlinedButtonColors(contentColor = Color.White), contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 12.dp)) {
@@ -272,12 +278,12 @@ private fun PreviewArea(s: UiState, vm: StudioViewModel, compare: Boolean, modif
                 Image(
                     bmp.asImageBitmap(), "Podgląd",
                     Modifier.fillMaxSize().pointerInput(s.selectedId) {
-                        // przeciągnij, aby przesunąć kadr 10x15
-                        detectDragGestures { change, drag ->
+                        // przytrzymaj i przeciągnij, aby przesunąć kadr 10x15 (zwykłe przeciągnięcie przewija stronę)
+                        detectDragGesturesAfterLongPress(onDrag = { change, drag ->
                             change.consume()
                             val k = 2f / size.width.coerceAtLeast(1)
                             vm.pan(-drag.x * k, -drag.y * k * 0.7f)
-                        }
+                        })
                     },
                     contentScale = ContentScale.Fit
                 )
@@ -456,6 +462,14 @@ fun PrintColumn(s: UiState, vm: StudioViewModel, modifier: Modifier = Modifier, 
                 ) {
                     Icon(Icons.Filled.Print, null); Spacer(Modifier.width(10.dp))
                     Text("DRUKUJ TERAZ (10x15 cm)", fontWeight = FontWeight.ExtraBold, fontSize = 15.sp)
+                }
+                if (s.markedCount > 0) OutlinedButton(
+                    { vm.printMarked() }, Modifier.fillMaxWidth().height(50.dp),
+                    shape = RoundedCornerShape(12.dp), border = BorderStroke(2.dp, Studio.Green),
+                    colors = ButtonDefaults.outlinedButtonColors(contentColor = Studio.Green)
+                ) {
+                    Icon(Icons.Filled.Print, null, Modifier.size(18.dp)); Spacer(Modifier.width(8.dp))
+                    Text("DRUKUJ ZAZNACZONE (${s.markedCount})", fontWeight = FontWeight.ExtraBold)
                 }
                 if (s.advanced) OutlinedButton(
                     { vm.printSelected(true) }, Modifier.fillMaxWidth().height(46.dp), enabled = s.selected != null,

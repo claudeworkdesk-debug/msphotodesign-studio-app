@@ -34,7 +34,9 @@ data class PhotoItem(
     /** Ocena 0 (brak) .. 5 gwiazdek, flaga odrzucenia i tag tekstowy (np. "Panna Młoda"). */
     val rating: Int = 0,
     val rejected: Boolean = false,
-    val tag: String = ""
+    val tag: String = "",
+    /** Zaznaczone "do pracy" (edycja / wydruk) w kolejce importu. */
+    val marked: Boolean = false
 )
 
 /** Look zaimportowany z presetu Lightroom (.xmp / .lrtemplate). Wartości znormalizowane. */

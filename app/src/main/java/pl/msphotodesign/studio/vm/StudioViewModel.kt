@@ -45,6 +45,7 @@ import pl.msphotodesign.studio.data.PrintState
 import pl.msphotodesign.studio.data.SourceState
 import pl.msphotodesign.studio.data.SourceType
 import pl.msphotodesign.studio.imaging.ImageIO
+import pl.msphotodesign.studio.ops.WorkList
 import pl.msphotodesign.studio.importer.ImportManager
 import pl.msphotodesign.studio.ops.Alert
 import pl.msphotodesign.studio.ops.AlertBuilder
@@ -127,6 +128,11 @@ data class UiState(
     val selected: PhotoItem? get() = photos.firstOrNull { it.id == selectedId }
     val visiblePhotos: List<PhotoItem> get() = filter.apply(photos)
     val ratedCount: Int get() = photos.count { it.rating > 0 }
+    /** Zdjęcia widoczne w kolejce (tryb prosty ignoruje filtry). */
+    val shownPhotos: List<PhotoItem> get() = if (advanced) visiblePhotos else photos
+    val markedCount: Int get() = photos.count { it.marked }
+    /** Lista, po której poruszają się przyciski Poprzednie/Następne: zaznaczone, a gdy brak – wszystkie widoczne. */
+    val workList: List<PhotoItem> get() = WorkList.of(shownPhotos)
     val alerts: List<Alert> get() = AlertBuilder.build(tabletBattery, camera.battery, paper).filter { it.key !in dismissedAlerts }
     val geometry: Geometry get() = selectedId?.let { geometries[it] } ?: Geometry()
     /** Efektywny styl zaznaczonego zdjęcia. */
@@ -215,7 +221,7 @@ class StudioViewModel(app: Application) : AndroidViewModel(app) {
 
     /** Nakłada trwałe metadane (status, ocena, odrzucenie, tag) na zdjęcie odczytane z dysku. */
     private fun withMeta(p: PhotoItem): PhotoItem = persisted.photoMeta[p.id]?.let {
-        p.copy(status = it.status, rating = it.rating, rejected = it.rejected, tag = it.tag)
+        p.copy(status = it.status, rating = it.rating, rejected = it.rejected, tag = it.tag, marked = it.marked)
     } ?: p
 
     init {
@@ -260,7 +266,7 @@ class StudioViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     private fun snapshot(s: UiState) = PersistedState(
-        photoMeta = s.photos.associate { it.id to PhotoMeta(it.status, it.rating, it.rejected, it.tag) } + persisted.photoMeta.filterKeys { k -> s.photos.none { it.id == k } },
+        photoMeta = s.photos.associate { it.id to PhotoMeta(it.status, it.rating, it.rejected, it.tag, it.marked) } + persisted.photoMeta.filterKeys { k -> s.photos.none { it.id == k } },
         style = s.defaultStyle,
         styles = s.styles,
         geometries = s.geometries,
@@ -370,6 +376,43 @@ class StudioViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun startSelecting(id: String) = _state.update { it.copy(selecting = true, checked = it.checked + id, selectedId = id) }
+    // ───────────── lista "do pracy" (zaznaczone zdjęcia) ─────────────
+
+    private fun mapPhotos(f: (PhotoItem) -> PhotoItem) = _state.update { s -> s.copy(photos = s.photos.map(f)) }
+
+    fun toggleMarked(id: String) = mapPhotos { if (it.id == id) it.copy(marked = !it.marked) else it }
+
+    /** Zaznacza wszystkie widoczne zdjęcia. */
+    fun markAll() = _state.update { s ->
+        val ids = s.shownPhotos.map { it.id }.toSet()
+        s.copy(photos = s.photos.map { if (it.id in ids) it.copy(marked = true) else it })
+    }
+
+    fun clearMarks() = mapPhotos { if (it.marked) it.copy(marked = false) else it }
+
+    /** Przejście do następnego (+1) / poprzedniego (-1) zdjęcia z listy "do pracy". */
+    fun stepPhoto(delta: Int) {
+        val s = _state.value
+        WorkList.step(s.workList, s.selectedId, delta)?.let { id -> _state.update { it.copy(selectedId = id) } }
+    }
+
+    /** Wysyła do druku wszystkie zaznaczone zdjęcia (pomija już wydrukowane). */
+    fun printMarked() {
+        val s = _state.value
+        val (todo, skipped) = WorkList.toPrint(s.photos)
+        if (s.markedCount == 0) { _state.update { it.copy(message = "Zaznacz zdjęcia w kolejce (kółko w rogu miniatury)") }; return }
+        if (todo.isEmpty()) {
+            _state.update { it.copy(message = "Wszystkie zaznaczone są już wydrukowane – użyj „DRUKUJ TERAZ”, aby wydrukować ponownie") }
+            return
+        }
+        if (s.paper.level == PaperLevel.EMPTY) {
+            _state.update { it.copy(message = "Kaseta pusta – wymień kasetę i naciśnij „Nowa kaseta” w Ustawieniach") }
+            return
+        }
+        todo.forEach { enqueuePrint(it.id, save = false, auto = false) }
+        _state.update { it.copy(message = "Do druku: ${todo.size} zdjęć x ${it.copies}" + if (skipped > 0) " (pominięto $skipped już wydrukowanych)" else "") }
+    }
+
     fun toggleChecked(id: String) = _state.update {
         val c = if (id in it.checked) it.checked - id else it.checked + id
         it.copy(checked = c)

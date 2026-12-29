@@ -137,7 +137,7 @@ fun ThumbMetaOverlay(p: PhotoItem, vm: StudioViewModel, modifier: Modifier = Mod
             Badge("ODRZUCONE", Studio.Red.copy(alpha = 0.85f))
         }
         Box(
-            Modifier.align(Alignment.TopEnd).padding(6.dp).size(24.dp).clip(CircleShape).background(Color(0xAA000000)).clickable { vm.toggleRejected(p.id) },
+            Modifier.align(Alignment.TopEnd).padding(top = 44.dp, end = 6.dp).size(24.dp).clip(CircleShape).background(Color(0xAA000000)).clickable { vm.toggleRejected(p.id) },
             contentAlignment = Alignment.Center
         ) { Text(if (p.rejected) "↺" else "✕", color = if (p.rejected) Studio.Green else Color.White, fontSize = 12.sp) }
         Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth().background(Color(0x88000000)).padding(vertical = 3.dp), horizontalAlignment = Alignment.CenterHorizontally) {
